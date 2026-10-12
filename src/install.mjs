@@ -50,20 +50,29 @@ export function installSource(root = PACKAGE_ROOT) {
   }
 }
 
-// One sha256 over the sorted relative paths and contents of a folder (app/src and app/bin only).
-// Returns null when a file cannot be read (for example locked by antivirus), so install never half-finishes.
-export function hashTree(dir, read = fs.readFileSync) {
+// One sha256 over the sorted relative paths and contents of a folder.
+// Returns null when a folder or file cannot be read (for example EPERM or locked by antivirus), so install never
+// half-finishes and doctor never compares a partial tree. A missing top-level folder hashes as empty.
+export function hashTree(dir, read = fs.readFileSync, readdir = fs.readdirSync) {
   const hash = crypto.createHash('sha256');
   const files = [];
+  let unreadable = false;
   const walk = (current, prefix) => {
     let entries = [];
-    try { entries = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+    try {
+      entries = readdir(current, { withFileTypes: true });
+    } catch (error) {
+      if (current === dir && error.code === 'ENOENT') return;
+      unreadable = true;
+      return;
+    }
     for (const entry of entries) {
       if (entry.isDirectory()) walk(path.join(current, entry.name), `${prefix}${entry.name}/`);
       else if (entry.isFile()) files.push({ rel: `${prefix}${entry.name}`, full: path.join(current, entry.name) });
     }
   };
   walk(dir, '');
+  if (unreadable) return null;
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
   for (const file of files) {
     let content;
@@ -73,10 +82,26 @@ export function hashTree(dir, read = fs.readFileSync) {
   return hash.digest('hex');
 }
 
-export function appHashOf(app, read) {
-  const hashes = ['src', 'bin'].map((name) => hashTree(path.join(app, name), read));
-  if (hashes.includes(null)) return null;
-  const parts = ['src', 'bin'].map((name, index) => `${name}:${hashes[index]}`);
+// One hash over the installed app: each APP_ENTRIES item that exists in the app folder, in APP_ENTRIES order.
+// installApp copies only APP_ENTRIES and doctor hashes the same installed folder, so a missing entry is skipped on
+// both sides. A folder entry is hashed with hashTree, a file entry by its bytes.
+// Returns null when any existing entry cannot be read.
+export function appHashOf(app, read = fs.readFileSync) {
+  const parts = [];
+  for (const name of APP_ENTRIES) {
+    const full = path.join(app, name);
+    if (!fs.existsSync(full)) continue;
+    let hash;
+    try {
+      hash = fs.statSync(full).isDirectory()
+        ? hashTree(full, read)
+        : crypto.createHash('sha256').update(read(full)).digest('hex');
+    } catch {
+      return null;
+    }
+    if (hash === null) return null;
+    parts.push(`${name}:${hash}`);
+  }
   return crypto.createHash('sha256').update(parts.join('\n')).digest('hex');
 }
 
@@ -389,9 +414,9 @@ export async function doctor(options = {}) {
   if (appVersion !== null) {
     const current = receipt && receipt.appHash ? appHashOf(appDir(home)) : null;
     if (receipt && receipt.appHash && current === null) {
-      add('app matches receipt', null, 'cannot read every file in app/src and app/bin, cannot compare');
+      add('app matches receipt', null, 'cannot read every file in the installed app, cannot compare');
     } else if (receipt && receipt.appHash) {
-      add('app matches receipt', current === receipt.appHash, current === receipt.appHash ? `app/src and app/bin hash ${current.slice(0, 12)}` : `app/src or app/bin changed after install (receipt ${receipt.appHash.slice(0, 12)}, now ${current.slice(0, 12)}); run install`);
+      add('app matches receipt', current === receipt.appHash, current === receipt.appHash ? `installed app hash ${current.slice(0, 12)}` : `installed app changed after install (receipt ${receipt.appHash.slice(0, 12)}, now ${current.slice(0, 12)}); run install`);
     } else {
       add('app matches receipt', null, 'receipt has no appHash, cannot compare; run install to record it');
     }

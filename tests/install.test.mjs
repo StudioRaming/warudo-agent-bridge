@@ -213,3 +213,31 @@ test('an unreadable file under app/src gives a null hash instead of throwing', (
   assert.equal(appHashOf(app, locked), null);
   fs.rmSync(app, { recursive: true, force: true });
 });
+
+test('the app hash changes when package.json or a runtime file changes', () => {
+  const app = temp();
+  fs.mkdirSync(path.join(app, 'runtime'));
+  fs.writeFileSync(path.join(app, 'package.json'), '{"version":"1"}');
+  fs.writeFileSync(path.join(app, 'runtime', 'AgentBridgePlugin.cs'), 'old');
+  const before = appHashOf(app);
+  fs.writeFileSync(path.join(app, 'package.json'), '{"version":"2"}');
+  assert.notEqual(appHashOf(app), before);
+  fs.writeFileSync(path.join(app, 'package.json'), '{"version":"1"}');
+  assert.equal(appHashOf(app), before);
+  fs.writeFileSync(path.join(app, 'runtime', 'AgentBridgePlugin.cs'), 'new');
+  assert.notEqual(appHashOf(app), before);
+  fs.rmSync(app, { recursive: true, force: true });
+});
+
+test('a folder that cannot be listed gives a null hash, and a missing top-level folder still hashes', () => {
+  const app = temp();
+  fs.mkdirSync(path.join(app, 'src', 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'src', 'sub', 'a.mjs'), 'a');
+  const denied = (dir, options) => {
+    if (path.basename(dir) === 'sub') throw Object.assign(new Error('denied'), { code: 'EPERM' });
+    return fs.readdirSync(dir, options);
+  };
+  assert.equal(hashTree(path.join(app, 'src'), undefined, denied), null);
+  assert.match(hashTree(path.join(app, 'missing')), /^[0-9a-f]{64}$/);
+  fs.rmSync(app, { recursive: true, force: true });
+});
