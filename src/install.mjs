@@ -40,7 +40,7 @@ export function runtimeVersionOf(dir) {
 // Where this install came from. A PC without git (or an npm install without .git) still installs.
 export function installSource(root = PACKAGE_ROOT) {
   if (!fs.existsSync(path.join(root, '.git'))) return { kind: 'package', root, commit: null, dirty: false, dirtyFiles: 0 };
-  const git = (args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  const git = (args) => execFileSync('git', ['--no-optional-locks', '-C', root, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
   try {
     const commit = git(['rev-parse', 'HEAD']).trim() || null;
     const dirtyFiles = git(['status', '--porcelain']).split('\n').filter((line) => line.trim()).length;
@@ -51,7 +51,8 @@ export function installSource(root = PACKAGE_ROOT) {
 }
 
 // One sha256 over the sorted relative paths and contents of a folder (app/src and app/bin only).
-export function hashTree(dir) {
+// Returns null when a file cannot be read (for example locked by antivirus), so install never half-finishes.
+export function hashTree(dir, read = fs.readFileSync) {
   const hash = crypto.createHash('sha256');
   const files = [];
   const walk = (current, prefix) => {
@@ -64,12 +65,18 @@ export function hashTree(dir) {
   };
   walk(dir, '');
   files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
-  for (const file of files) hash.update(`${file.rel}\0`).update(fs.readFileSync(file.full)).update('\0');
+  for (const file of files) {
+    let content;
+    try { content = read(file.full); } catch { return null; }
+    hash.update(`${file.rel}\0`).update(content).update('\0');
+  }
   return hash.digest('hex');
 }
 
-export function appHashOf(app) {
-  const parts = ['src', 'bin'].map((name) => `${name}:${hashTree(path.join(app, name))}`);
+export function appHashOf(app, read) {
+  const hashes = ['src', 'bin'].map((name) => hashTree(path.join(app, name), read));
+  if (hashes.includes(null)) return null;
+  const parts = ['src', 'bin'].map((name, index) => `${name}:${hashes[index]}`);
   return crypto.createHash('sha256').update(parts.join('\n')).digest('hex');
 }
 
@@ -299,10 +306,11 @@ export function uninstall(options = {}) {
   return report;
 }
 
-const SELF_TEST_TIMEOUT_MS = 5000;
+// A cold Windows start with a Defender scan can pass 5 s, so the default is 10 s.
+const SELF_TEST_TIMEOUT_MS = Number(process.env.WARUDO_AGENT_BRIDGE_SELF_TEST_TIMEOUT_MS) || 10000;
 
 // Starts the installed MCP server and asks what a client would ask: a 2026-07-28 tools/list and a
-// 2025-06-18 initialize. The child never touches WARUDO for these. Always killed, 5 s at most.
+// 2025-06-18 initialize. The child never touches WARUDO for these. Always killed after the timeout (10 s by default).
 export function mcpSelfTest(entry, { home, timeoutMs = SELF_TEST_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
     const replies = new Map();
@@ -335,7 +343,7 @@ export function mcpSelfTest(entry, { home, timeoutMs = SELF_TEST_TIMEOUT_MS } = 
     }
     timer = setTimeout(() => finish({ ok: false, detail: `no complete reply within ${timeoutMs} ms` }), timeoutMs);
     child.on('error', (error) => finish({ ok: false, detail: `cannot start ${entry}: ${error.message}` }));
-    child.on('exit', (code) => finish({ ok: false, detail: `server exited early (code ${code})` }));
+    child.on('close', (code) => finish({ ok: false, detail: `server exited early (code ${code})` }));
     child.stdin.on('error', () => { /* the exit handler reports it */ });
     let buffered = '';
     child.stdout.setEncoding('utf8');
@@ -379,8 +387,10 @@ export async function doctor(options = {}) {
   if (source) add('install source', null, `${source.kind}${source.commit ? ` ${source.commit.slice(0, 7)}` : ''}${source.dirty === true ? `, dirty (${source.dirtyFiles} files)` : source.dirty === false ? ', clean' : ''} from ${source.root}`);
   else add('install source', null, receipt ? 'not recorded (installed before receipts kept a source); run install' : 'no install receipt');
   if (appVersion !== null) {
-    if (receipt && receipt.appHash) {
-      const current = appHashOf(appDir(home));
+    const current = receipt && receipt.appHash ? appHashOf(appDir(home)) : null;
+    if (receipt && receipt.appHash && current === null) {
+      add('app matches receipt', null, 'cannot read every file in app/src and app/bin, cannot compare');
+    } else if (receipt && receipt.appHash) {
       add('app matches receipt', current === receipt.appHash, current === receipt.appHash ? `app/src and app/bin hash ${current.slice(0, 12)}` : `app/src or app/bin changed after install (receipt ${receipt.appHash.slice(0, 12)}, now ${current.slice(0, 12)}); run install`);
     } else {
       add('app matches receipt', null, 'receipt has no appHash, cannot compare; run install to record it');

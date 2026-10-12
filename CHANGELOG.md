@@ -4,7 +4,7 @@
 
 ### Added
 - `install` records where it installed from (`source`: git commit, dirty state or npm package) plus `appHash` and `runtimeHash` in `install-receipt.json`, and warns when it installs uncommitted changes.
-- `doctor` shows the install source, checks that the installed app still matches the receipt (`app matches receipt`), and starts the installed MCP server to verify tools/list under 2026-07-28 (`ttlMs`, `cacheScope`) and a 2025-06-18 initialize (`mcp self-test`, 5 s limit). An installed app that clients would reject is now a `FAIL` instead of all `OK`.
+- `doctor` shows the install source, checks that the installed app still matches the receipt (`app matches receipt`), and starts the installed MCP server to verify tools/list under 2026-07-28 (`ttlMs`, `cacheScope`) and a 2025-06-18 initialize (`mcp self-test`, 10 s limit, `WARUDO_AGENT_BRIDGE_SELF_TEST_TIMEOUT_MS` to change it). An installed app that clients would reject is now a `FAIL` instead of all `OK`.
 
 ### Fixed
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.

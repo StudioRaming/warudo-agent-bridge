@@ -201,3 +201,15 @@ test('the install receipt records the source and hashes of what was installed', 
   assert.notEqual(appHashOf(path.join(home, 'app')), receipt.appHash);
   fs.rmSync(home, { recursive: true, force: true });
 });
+
+test('an unreadable file under app/src gives a null hash instead of throwing', () => {
+  const app = temp();
+  for (const name of ['src', 'bin']) fs.mkdirSync(path.join(app, name));
+  fs.writeFileSync(path.join(app, 'src', 'a.mjs'), 'a');
+  fs.writeFileSync(path.join(app, 'bin', 'b.mjs'), 'b');
+  assert.match(appHashOf(app), /^[0-9a-f]{64}$/);
+  const locked = (file) => { if (file.endsWith('a.mjs')) throw Object.assign(new Error('locked'), { code: 'EBUSY' }); return fs.readFileSync(file); };
+  assert.equal(hashTree(path.join(app, 'src'), locked), null);
+  assert.equal(appHashOf(app, locked), null);
+  fs.rmSync(app, { recursive: true, force: true });
+});
