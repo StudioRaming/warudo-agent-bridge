@@ -79,7 +79,7 @@ namespace StudioRaming.WarudoAgentBridge
             // Plugins/Data/<id>.json), so the value survives a restart.
             // Scene snapshots do not cover plugin values, so keep the before values on disk (same 32-hex id prefix as scene snapshots,
             // so snapshot cleanup treats it as one group) and return them as a ready-to-send restore. Values that cannot be passed
-            // back (redacted or truncated strings, out-of-range numbers, assets with no open scene) are never written or returned as restorable values; they are listed in restore.unrestorable instead.
+            // back (redacted or truncated strings, out-of-range numbers, assets with no open scene) are never written or returned as restorable values; they are listed in the top-level unrestorable key instead.
             string pluginId = plugin.Type.PluginType.id;
             string recordName = activeRequest.Replace("-", "") + ".plugin.json";
             var restorable = new JObject();
@@ -100,10 +100,23 @@ namespace StudioRaming.WarudoAgentBridge
                     AtomicWrite(Path.Combine(root, "snapshots", recordName),
                         JsonConvert.SerializeObject(new { pluginId, before = restorable, unrestorable, utc = DateTime.UtcNow.ToString("o"), owner = leaseOwner }));
                 }));
-            var restore = new JObject { ["pluginId"] = pluginId, ["record"] = "runtime/snapshots/" + recordName };
-            if (restorable.Count > 0) restore["fields"] = restorable;
-            if (unrestorable.Count > 0) restore["unrestorable"] = unrestorable;
-            result["restore"] = restore;
+            // restore is exactly a valid warudo_plugin_patch input ({ pluginId, fields, allowUnrestorable? }); everything else is a top-level reply key.
+            result["restoreRecord"] = "runtime/snapshots/" + recordName;
+            if (unrestorable.Count > 0) result["unrestorable"] = unrestorable;
+            if (restorable.Count > 0)
+            {
+                var restore = new JObject { ["pluginId"] = pluginId, ["fields"] = restorable };
+                // A restore overwrites the value this call just wrote. If that value is a string the reply cannot show (truncated or redacted),
+                // the restore would be refused as UNRESTORABLE by its own reverse check, so it opts in: the value it destroys is the caller's own.
+                var after = (JObject)result["after"];
+                foreach (var property in restorable.Properties())
+                {
+                    string key;
+                    object nowRaw = OwnerOf(plugin, property.Name, out key).GetDataInput(key);
+                    if (nowRaw is string && (string)nowRaw != (string)after[property.Name]) { restore["allowUnrestorable"] = true; break; }
+                }
+                result["restore"] = restore;
+            }
             if ((bool?)result["persisted"] != true) result["warning"] = "PERSIST_FAILED: live value changed but not saved; it reverts on restart";
             // Watchers such as NiloToon's Enabled switch the render pipeline; give them a frame before reading it back.
             await UniTask.Yield();
