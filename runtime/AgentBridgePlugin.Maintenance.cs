@@ -21,9 +21,15 @@ namespace StudioRaming.WarudoAgentBridge
             public RetentionPolicy Policy;
             public HashSet<string> Protected;
             public bool DryRun;
-            // Characters whose pose state is no longer backed by the open scene or a saved scene.
-            public List<string> OrphanPoses = new List<string>();
+            // Main-thread snapshots (character id -> appliedUri, open scene character ids) for the
+            // orphan pose state check, and the queue Clean hands its decisions back through.
+            public Dictionary<Guid, string> PoseSnapshot = new Dictionary<Guid, string>();
+            public HashSet<Guid> OpenSceneIds = new HashSet<Guid>();
+            public bool OpenSceneKnown;
+            public System.Collections.Concurrent.ConcurrentQueue<KeyValuePair<Guid, string>> OrphanDrops;
         }
+
+        readonly System.Collections.Concurrent.ConcurrentQueue<KeyValuePair<Guid, string>> orphanPoseDrops = new System.Collections.Concurrent.ConcurrentQueue<KeyValuePair<Guid, string>>();
 
         void ScheduleMaintenance()
         {
@@ -51,45 +57,44 @@ namespace StudioRaming.WarudoAgentBridge
                 scenes = Context.PersistentDataManager.GetFullPath("Scenes");
             }
             catch (Exception) { }
-            // Runs on the main thread, which owns pose state; the thread pool never touches it.
-            HashSet<Guid> orphans = FindOrphanPoses(scenes);
-            var protectedFiles = new HashSet<string>(ActivePoseFiles(orphans).Select(SamePath), StringComparer.OrdinalIgnoreCase);
-            var plan = new CleanupPlan { Root = root, AnimationsDir = animations, ScenesDir = scenes, Policy = retention, Protected = protectedFiles, DryRun = dryRun };
-            plan.OrphanPoses.AddRange(orphans.Select(id => id.ToString()));
-            if (!dryRun && orphans.Count > 0)
+            var protectedFiles = new HashSet<string>(ActivePoseFiles().Select(SamePath), StringComparer.OrdinalIgnoreCase);
+            var plan = new CleanupPlan { Root = root, AnimationsDir = animations, ScenesDir = scenes, Policy = retention, Protected = protectedFiles, DryRun = dryRun, OrphanDrops = orphanPoseDrops };
+            // Snapshot for the orphan check. Pose state and the open scene belong to the main thread;
+            // Clean only sees these copies and never reads or writes them live.
+            foreach (var pair in poses) plan.PoseSnapshot[pair.Key] = pair.Value.AppliedUri;
+            try
             {
-                foreach (Guid id in orphans) poses.Remove(id);
-                SavePoseState();
+                if (Context.OpenedScene != null)
+                {
+                    foreach (CharacterAsset c in Context.OpenedScene.GetAssets().Values.OfType<CharacterAsset>()) plan.OpenSceneIds.Add(c.Id);
+                    plan.OpenSceneKnown = true;
+                }
             }
+            catch (Exception e) { Debug.LogWarning("[WARUDO Agent Bridge] Could not list scene characters for the pose state check: " + e.Message); }
             return plan;
         }
 
-        // Pose state is kept on purpose when a character is deleted (see Character.cs), so nothing
-        // else ever drops it. A state is orphaned when its character is neither in the open scene
-        // nor mentioned by any saved scene. Any doubt (scene list unreadable) keeps every state.
-        HashSet<Guid> FindOrphanPoses(string scenesDir)
+        // Applies the orphan decisions Clean made on the thread pool. Main thread only (OnUpdate).
+        // A state is dropped only if its character is still out of the open scene and the entry is
+        // unchanged since the snapshot; a pose_set in between keeps it.
+        void ApplyOrphanPoseDrops()
         {
-            var orphans = new HashSet<Guid>();
-            if (poses.Count == 0 || string.IsNullOrEmpty(scenesDir) || Context.OpenedScene == null) return orphans;
-            var remaining = new HashSet<Guid>(poses.Keys);
-            try
+            if (orphanPoseDrops.IsEmpty) return;
+            bool changed = false;
+            KeyValuePair<Guid, string> drop;
+            while (orphanPoseDrops.TryDequeue(out drop))
             {
-                foreach (CharacterAsset c in Context.OpenedScene.GetAssets().Values.OfType<CharacterAsset>()) remaining.Remove(c.Id);
-                if (remaining.Count > 0 && Directory.Exists(scenesDir))
-                    foreach (FileInfo scene in new DirectoryInfo(scenesDir).GetFiles("*.json"))
-                    {
-                        string text = File.ReadAllText(scene.FullName);
-                        remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
-                        if (remaining.Count == 0) break;
-                    }
+                PoseState state;
+                if (!poses.TryGetValue(drop.Key, out state) || state.AppliedUri != drop.Value) continue;
+                try
+                {
+                    if (Context.OpenedScene == null || Context.OpenedScene.GetAssets().Values.OfType<CharacterAsset>().Any(c => c.Id == drop.Key)) continue;
+                }
+                catch (Exception) { continue; }
+                poses.Remove(drop.Key);
+                changed = true;
             }
-            catch (Exception e)
-            {
-                Debug.LogWarning("[WARUDO Agent Bridge] Could not check pose state against scenes, keeping it: " + e.Message);
-                return orphans;
-            }
-            orphans.UnionWith(remaining);
-            return orphans;
+            if (changed) SavePoseState();
         }
 
         // WARUDO's data paths use '/', FileInfo.FullName uses '\'. Compare paths only in this form.
@@ -116,21 +121,50 @@ namespace StudioRaming.WarudoAgentBridge
             report["snapshots"] = Delete(plan, snapshotGroups.Skip(p.SnapshotsKeep)
                 .Where(g => now - g.Max(f => f.LastWriteTimeUtc) > TimeSpan.FromDays(p.SnapshotsDays)).SelectMany(g => g));
 
-            if (!string.IsNullOrEmpty(plan.AnimationsDir))
+            // One read per saved scene serves two checks: preview clips a scene still uses as its idle
+            // animation are never deleted, and a pose state whose character is in neither the open
+            // scene nor any saved scene is an orphan (Character.cs keeps it on purpose when a character
+            // is deleted). Any read error means no orphan is reported at all.
+            bool wantPreviews = !string.IsNullOrEmpty(plan.AnimationsDir);
+            var remaining = new HashSet<Guid>(plan.PoseSnapshot.Keys);
+            remaining.ExceptWith(plan.OpenSceneIds);
+            bool wantOrphans = plan.OpenSceneKnown && remaining.Count > 0 && !string.IsNullOrEmpty(plan.ScenesDir);
+            bool scanned = true;
+            if ((wantPreviews || wantOrphans) && !string.IsNullOrEmpty(plan.ScenesDir))
             {
-                // A saved scene may still use a preview pose as its idle animation; never delete those.
-                foreach (FileInfo scene in Files(plan.ScenesDir, "*.json"))
+                FileInfo[] sceneFiles = new FileInfo[0];
+                try { if (Directory.Exists(plan.ScenesDir)) sceneFiles = new DirectoryInfo(plan.ScenesDir).GetFiles("*.json"); else scanned = false; }
+                catch (IOException) { scanned = false; }
+                foreach (FileInfo scene in sceneFiles)
                 {
                     try
                     {
-                        foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(File.ReadAllText(scene.FullName)))
-                            plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
+                        string text = File.ReadAllText(scene.FullName);
+                        if (wantPreviews)
+                            foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(text))
+                                plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
+                        if (remaining.Count > 0)
+                            remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
                     }
-                    catch (IOException) { }
+                    catch (IOException) { scanned = false; }
+                    catch (UnauthorizedAccessException) { scanned = false; }
                 }
+            }
+            var orphans = new List<string>();
+            if (wantOrphans && scanned)
+            {
+                foreach (Guid id in remaining)
+                {
+                    orphans.Add(id.ToString());
+                    // The drop is applied on the main thread. Its slot files stay protected in this run
+                    // (the protected set was built before the decision) and are deleted by the next one.
+                    if (!plan.DryRun && plan.OrphanDrops != null) plan.OrphanDrops.Enqueue(new KeyValuePair<Guid, string>(id, plan.PoseSnapshot[id]));
+                }
+            }
+            report["orphanPoseStates"] = orphans;
+            if (wantPreviews)
                 report["posePreviews"] = Delete(plan, Files(plan.AnimationsDir, PosePreviewPrefix + "*")
                     .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.PosePreviewHours)));
-            }
 
             report["temporary"] = Delete(plan, new[] { "requests", "responses", "evidence", "snapshots" }
                 .SelectMany(sub => Files(Path.Combine(plan.Root, sub), "*.tmp").Concat(Files(Path.Combine(plan.Root, sub), "*.withdrawn")))
@@ -151,7 +185,6 @@ namespace StudioRaming.WarudoAgentBridge
                     catch (IOException) { rotated = false; }
                 }
             }
-            report["orphanPoseStates"] = plan.OrphanPoses;
             report["commandLogRotated"] = rotated;
             report["dryRun"] = plan.DryRun;
             return report;

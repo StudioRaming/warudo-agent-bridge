@@ -94,6 +94,7 @@ namespace StudioRaming.WarudoAgentBridge
                 nextMaintenance = now + 1800f;
                 ScheduleMaintenance();
             }
+            if (!busy) ApplyOrphanPoseDrops();
             if (busy || now < nextRequest) return;
             nextRequest = now + .05f;
             string path;

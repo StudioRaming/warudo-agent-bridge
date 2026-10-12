@@ -7,7 +7,7 @@
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
-- Pose preview cleanup: the saved-scene protection regex now matches the `_a`/`_b` slot names (it never did), a preview slot is no longer remembered as the idle `pose_clear` restores, preview-name checks in `pose_save` and cleanup agree on case, and pose state of characters that are in neither the open scene nor any saved scene is dropped by cleanup (listed as `orphanPoseStates`, only reported on a dry run).
+- Pose preview cleanup: the saved-scene protection regex now matches the `_a`/`_b` slot names (it never did), a preview slot is no longer remembered as the idle `pose_clear` restores, preview-name checks in `pose_save` and cleanup agree on case, and pose state of characters that are in neither the open scene nor any saved scene is dropped by cleanup (the scene scan runs off the main thread; listed as `orphanPoseStates`, only reported on a dry run).
 
 ## 0.2.0 - 2026-09-28
 

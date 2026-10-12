@@ -39,12 +39,11 @@ namespace StudioRaming.WarudoAgentBridge
 
         // Preview clips still in use: each applied pose, the idle pose_clear would restore, and the
         // idle any character in the open scene plays right now. Called on the main thread.
-        HashSet<string> ActivePoseFiles(ISet<Guid> skip = null)
+        HashSet<string> ActivePoseFiles()
         {
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var pair in poses)
             {
-                if (skip != null && skip.Contains(pair.Key)) continue;
                 if (pair.Value.AppliedFile != null) files.Add(pair.Value.AppliedFile);
                 foreach (string slot in PoseSlotFiles(pair.Key)) files.Add(slot);
                 string previous = PreviewFileOf(pair.Value.PreviousIdle);
