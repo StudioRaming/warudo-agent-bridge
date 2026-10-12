@@ -161,7 +161,7 @@ test('asset_wait_loaded polls until the asset is active with a GameObject', asyn
     const server = createServer({ home: runtime.home, timeoutMs: 3000 });
     const reply = await call(server, 1, 'tools/call', { name: 'warudo_asset_wait_loaded', arguments: { assetId: 'a', source: 'character://data/Characters/x.vrm', timeoutMs: 5000 } });
     const data = JSON.parse(reply.result.content[0].text);
-    assert.equal(data.loaded, true);
+    assert.equal(data.loaded, true, reply.result.content[0].text);
     assert.ok(runtime.seen.every((r) => r.operation === 'asset.get'));
   } finally {
     await runtime.stop();
