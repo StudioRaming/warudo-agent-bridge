@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- `warudo_object_magica` (`object.magica`): read-only MagicaCloth2 state under an object (settings, root bones, process status, team, end-bone pose) for comparing a BoneCloth that does not move with one that does.
+
 ### Fixed
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.

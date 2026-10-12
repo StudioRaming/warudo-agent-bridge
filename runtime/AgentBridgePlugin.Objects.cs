@@ -52,6 +52,7 @@ namespace StudioRaming.WarudoAgentBridge
             }
             GameObject go = ObjectById(p);
             if (op == "object.get") return DescribeObject(go, true);
+            if (op == "object.magica") return MagicaOperation(go);
             if (op == "object.transform")
             {
                 Vector3? position = p["position"] == null ? (Vector3?)null : Vector(p["position"]);
