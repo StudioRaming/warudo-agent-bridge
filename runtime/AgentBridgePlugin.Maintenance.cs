@@ -105,7 +105,7 @@ namespace StudioRaming.WarudoAgentBridge
                 // The main thread rotates before its next commands.jsonl append; rotating here would race its writes.
                 if (!plan.DryRun) commandLogRotationNeeded = true;
             }
-            report["commandLogRotated"] = rotated;
+            report["commandLogRotationScheduled"] = rotated;
             report["dryRun"] = plan.DryRun;
             return report;
         }

@@ -230,6 +230,7 @@ namespace StudioRaming.WarudoAgentBridge
             finally
             {
                 // Each step has its own guard so one failure never skips the next, and busy is always released.
+                bool keepClaimed = false;
                 try
                 {
                     Guid safe;
@@ -237,7 +238,10 @@ namespace StudioRaming.WarudoAgentBridge
                     {
                         try { AtomicWrite(Path.Combine(root, "responses", id + ".json"), response.ToString(Formatting.None)); }
                         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-                        { Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: " + e.Message); }
+                        {
+                            keepClaimed = true;
+                            Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: " + e.Message);
+                        }
                         try
                         {
                             AppendCommandLog(JsonConvert.SerializeObject(new
@@ -246,9 +250,13 @@ namespace StudioRaming.WarudoAgentBridge
                         catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                         { Debug.LogWarning("[WARUDO Agent Bridge] Command log append failed: " + e.Message); }
                     }
-                    try { File.Delete(claimed); }
-                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
-                    { Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: could not delete " + claimed + ": " + e.Message); }
+                    // Without a written response, keep .claimed so RecoverInterruptedRequests can answer INTERRUPTED after a restart.
+                    if (!keepClaimed)
+                    {
+                        try { File.Delete(claimed); }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        { Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: could not delete " + claimed + ": " + e.Message); }
+                    }
                 }
                 finally
                 {
