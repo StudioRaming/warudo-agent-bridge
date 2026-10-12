@@ -122,7 +122,7 @@ test('a lease held by another agent is surfaced, not overridden', async () => {
   }
 });
 
-test('plugin settings tools: reads need no lease, a patch takes it and is idempotent, ids are required', async () => {
+test('plugin settings tools: reads need no lease, a patch takes it, ids are required', async () => {
   const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
   assert.equal(byName.warudo_plugin_list.needsLease, false);
   assert.equal(byName.warudo_plugin_fields.needsLease, false);
@@ -230,6 +230,26 @@ test('the stdio entry point speaks JSON-RPC lines', async () => {
     assert.equal(await exited, 0);
   } finally {
     child.kill();
+    await runtime.stop();
+  }
+});
+
+test('a plugin patch interrupted by a reload is not retried, so before still holds the original value', async () => {
+  const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
+  assert.equal(byName.warudo_plugin_patch.kind, 'write');
+  assert.equal(byName.warudo_plugin_patch.annotations.idempotentHint, false);
+  const runtime = await startFakeRuntime({
+    handler: (op) => {
+      if (op === 'plugin.patch') throw new Error('INTERRUPTED: the bridge reloaded while the request was running.');
+      return {};
+    },
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const reply = await call(server, 1, 'tools/call', { name: 'warudo_plugin_patch', arguments: { pluginId: 'Warudo.NiloToon', fields: { Enabled: false } } });
+    assert.equal(reply.result.isError, true);
+    assert.equal(runtime.seen.filter((r) => r.operation === 'plugin.patch').length, 1, 'plugin settings are saved to disk, so a second run would report the changed value as before');
+  } finally {
     await runtime.stop();
   }
 });

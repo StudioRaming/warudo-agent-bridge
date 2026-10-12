@@ -334,7 +334,7 @@ Kind: `read` (read-only). Runtime operation: `resource.list`.
 | --- | --- | --- |
 | [`warudo_plugin_list`](#warudo_plugin_list) | read | List plugins |
 | [`warudo_plugin_fields`](#warudo_plugin_fields) | read | Plugin fields |
-| [`warudo_plugin_patch`](#warudo_plugin_patch) | set | Patch plugin settings |
+| [`warudo_plugin_patch`](#warudo_plugin_patch) | write | Patch plugin settings |
 
 ### warudo_plugin_list
 
@@ -363,9 +363,9 @@ Kind: `read` (read-only). Runtime operation: `plugin.fields`.
 
 ### warudo_plugin_patch
 
-Set Settings-tab fields of a plugin (booleans, numbers, enums, strings, vectors, colors). Validated first and rolled back on failure, like warudo_asset_patch; returns before and after. The change is applied live and saved to Plugins/Data/<id>.json the way the Settings tab saves it. Some settings change the whole renderer: Warudo.NiloToon Enabled switches the render pipeline (true = URP, false = Built-in); the reply carries renderingPipeline before/after so you can see it took effect. WARUDO reports no restart requirement for plugin settings (restartReported is always false), so verify the effect instead of assuming it, and restore the before values when you are done.
+Set Settings-tab fields of a plugin (booleans, numbers, enums, strings, vectors, colors). Validated first and rolled back on failure, like warudo_asset_patch; returns before and after. The change is applied live and saved to Plugins/Data/<id>.json the way the Settings tab saves it. Some settings change the whole renderer: Warudo.NiloToon Enabled switches the render pipeline (true = URP, false = Built-in); the reply carries renderingPipeline before/after so you can see it took effect. WARUDO reports no restart requirement for plugin settings (restartReported is always false), so verify the effect instead of assuming it, and restore the before values when you are done. Not retried automatically: after an UNKNOWN outcome, read the plugin back with warudo_plugin_fields before patching again, because a second run reports the already-changed value as before.
 
-Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operation: `plugin.patch`.
+Kind: `write` (changes WARUDO). Runtime operation: `plugin.patch`.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
