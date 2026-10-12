@@ -150,6 +150,26 @@ namespace StudioRaming.WarudoAgentBridge
                     catch (UnauthorizedAccessException) { scanned = false; }
                 }
             }
+            // A character that only exists in a bridge scene snapshot (before-open, before-restore) can
+            // come back through scene.restore, so snapshot bodies count as references too. They are
+            // large, so they are read only while candidates remain.
+            if (wantOrphans && scanned && remaining.Count > 0)
+            {
+                string snapshots = Path.Combine(plan.Root, "snapshots");
+                try
+                {
+                    if (Directory.Exists(snapshots))
+                        foreach (FileInfo snapshot in new DirectoryInfo(snapshots).GetFiles("*.json"))
+                        {
+                            if (snapshot.Name.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase) || snapshot.Name.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase)) continue;
+                            string text = File.ReadAllText(snapshot.FullName);
+                            remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
+                            if (remaining.Count == 0) break;
+                        }
+                }
+                catch (IOException) { scanned = false; }
+                catch (UnauthorizedAccessException) { scanned = false; }
+            }
             var orphans = new List<string>();
             if (wantOrphans && scanned)
             {
