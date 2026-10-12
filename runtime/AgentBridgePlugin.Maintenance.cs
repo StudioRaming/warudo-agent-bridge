@@ -99,7 +99,11 @@ namespace StudioRaming.WarudoAgentBridge
 
             string log = Path.Combine(plan.Root, "commands.jsonl");
             bool rotated = false;
-            if (File.Exists(log) && new FileInfo(log).Length > p.CommandLogMaxMB * 1024 * 1024)
+            long logBytes = 0;
+            // The main thread may move commands.jsonl away between the check and the read; a vanished file needs no rotation.
+            try { logBytes = new FileInfo(log).Length; }
+            catch (FileNotFoundException) { }
+            if (logBytes > p.CommandLogMaxMB * 1024 * 1024)
             {
                 rotated = true;
                 // The main thread rotates before its next commands.jsonl append; rotating here would race its writes.
