@@ -124,19 +124,22 @@ namespace StudioRaming.WarudoAgentBridge
             // One read per saved scene serves two checks: preview clips a scene still uses as its idle
             // animation are never deleted, and a pose state whose character is in neither the open
             // scene nor any saved scene is an orphan (Character.cs keeps it on purpose when a character
-            // is deleted). Any read error means no orphan is reported at all.
+            // is deleted). Any read error means no orphan is reported at all, and no preview is deleted
+            // either: a scene that could not be read may still use one. A missing Scenes folder is not a
+            // read error, since then there is nothing to protect.
             bool wantPreviews = !string.IsNullOrEmpty(plan.AnimationsDir);
             var remaining = new HashSet<Guid>(plan.PoseSnapshot.Keys);
             remaining.ExceptWith(plan.OpenSceneIds);
             bool wantOrphans = plan.OpenSceneKnown && remaining.Count > 0 && !string.IsNullOrEmpty(plan.ScenesDir);
             bool scanned = true;
+            bool sceneReadFailed = false;
             if ((wantPreviews || wantOrphans) && !string.IsNullOrEmpty(plan.ScenesDir))
             {
                 FileInfo[] sceneFiles = new FileInfo[0];
                 // AllDirectories: saved scenes may be filed in subfolders. A locked subfolder throws here.
                 try { if (Directory.Exists(plan.ScenesDir)) sceneFiles = new DirectoryInfo(plan.ScenesDir).GetFiles("*.json", SearchOption.AllDirectories); else scanned = false; }
-                catch (IOException) { scanned = false; }
-                catch (UnauthorizedAccessException) { scanned = false; }
+                catch (IOException) { scanned = false; sceneReadFailed = true; }
+                catch (UnauthorizedAccessException) { scanned = false; sceneReadFailed = true; }
                 foreach (FileInfo scene in sceneFiles)
                 {
                     try
@@ -148,8 +151,8 @@ namespace StudioRaming.WarudoAgentBridge
                         if (remaining.Count > 0)
                             remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
                     }
-                    catch (IOException) { scanned = false; }
-                    catch (UnauthorizedAccessException) { scanned = false; }
+                    catch (IOException) { scanned = false; sceneReadFailed = true; }
+                    catch (UnauthorizedAccessException) { scanned = false; sceneReadFailed = true; }
                 }
             }
             // A character that only exists in a bridge scene snapshot (before-open, before-restore) can
@@ -184,7 +187,9 @@ namespace StudioRaming.WarudoAgentBridge
                 }
             }
             report["orphanPoseStates"] = orphans;
-            if (wantPreviews)
+            if (wantPreviews && sceneReadFailed)
+                report["posePreviews"] = new { skipped = "SCENE_SCAN_FAILED: a saved scene could not be read, so no preview was deleted" };
+            else if (wantPreviews)
                 report["posePreviews"] = Delete(plan, Files(plan.AnimationsDir, PosePreviewPrefix + "*")
                     .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.PosePreviewHours)));
 

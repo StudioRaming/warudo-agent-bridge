@@ -41,3 +41,10 @@ test("every saved-scene listing in Maintenance.cs includes subfolders", () => {
   assert.ok(lines.length > 0, "no saved-scene listing found in Maintenance.cs");
   for (const line of lines) assert.match(line, /SearchOption\.AllDirectories/, line.trim());
 });
+
+// A scene that could not be read may still use a preview, so no preview is deleted in that case.
+test("a failed saved-scene read skips preview deletion", () => {
+  assert.match(maintenance, /if \(wantPreviews && sceneReadFailed\)\s*\n\s*report\["posePreviews"\] = new \{ skipped = /);
+  assert.match(maintenance, /catch \(IOException\) \{ scanned = false; sceneReadFailed = true; \}/);
+  assert.match(maintenance, /catch \(UnauthorizedAccessException\) \{ scanned = false; sceneReadFailed = true; \}/);
+});
