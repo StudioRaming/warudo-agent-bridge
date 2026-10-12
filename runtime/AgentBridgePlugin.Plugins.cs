@@ -42,6 +42,18 @@ namespace StudioRaming.WarudoAgentBridge
             };
         }
 
+        // True when the value read back through FieldValue differs from the raw string (redacted or truncated), also inside lists.
+        static bool IsLossy(object raw, JToken shown)
+        {
+            if (raw is string) return (string)raw != (string)shown;
+            var list = raw as System.Collections.IList;
+            var array = shown as JArray;
+            if (list == null || array == null) return false;
+            if (list.Count != array.Count) return true;
+            for (int index = 0; index < list.Count; index++) if (IsLossy(list[index], array[index])) return true;
+            return false;
+        }
+
         async UniTask<object> PluginOperation(string op, JObject p)
         {
             if (op == "plugin.list")
@@ -63,11 +75,26 @@ namespace StudioRaming.WarudoAgentBridge
             // Persist exactly as WARUDO's Settings tab does (PluginManager.SavePluginData, which writes
             // Plugins/Data/<id>.json), so the value survives a restart.
             // Scene snapshots do not cover plugin values, so keep the before values on disk (same 32-hex id prefix as scene snapshots,
-            // so snapshot cleanup treats it as one group) and return them as a ready-to-send restore.
+            // so snapshot cleanup treats it as one group) and return them as a ready-to-send restore. Strings that FieldValue redacted
+            // or truncated are never written or returned as restorable values; they are listed in restore.unrestorable instead.
+            string pluginId = plugin.Type.PluginType.id;
+            string recordName = activeRequest.Replace("-", "") + ".plugin.json";
+            var restorable = new JObject();
+            var unrestorable = new JArray();
             JObject result = JObject.FromObject(EntityPatch(plugin, p["fields"] as JObject, header, () => Context.PluginManager.SavePluginData(plugin),
-                before => AtomicWrite(Path.Combine(root, "snapshots", activeRequest.Replace("-", "") + ".plugin.json"),
-                    JsonConvert.SerializeObject(new { pluginId = plugin.Type.PluginType.id, before, utc = DateTime.UtcNow.ToString("o"), owner = leaseOwner }))));
-            result["restore"] = JObject.FromObject(new { pluginId = plugin.Type.PluginType.id, fields = result["before"] });
+                (before, raw) =>
+                {
+                    foreach (var property in before.Properties())
+                    {
+                        if (IsLossy(raw[property.Name], property.Value)) unrestorable.Add(property.Name);
+                        else restorable[property.Name] = property.Value.DeepClone();
+                    }
+                    AtomicWrite(Path.Combine(root, "snapshots", recordName),
+                        JsonConvert.SerializeObject(new { pluginId, before = restorable, unrestorable, utc = DateTime.UtcNow.ToString("o"), owner = leaseOwner }));
+                }));
+            var restore = new JObject { ["pluginId"] = pluginId, ["fields"] = restorable, ["record"] = "runtime/snapshots/" + recordName };
+            if (unrestorable.Count > 0) restore["unrestorable"] = unrestorable;
+            result["restore"] = restore;
             if ((bool?)result["persisted"] != true) result["warning"] = "PERSIST_FAILED: live value changed but not saved; it reverts on restart";
             // Watchers such as NiloToon's Enabled switch the render pipeline; give them a frame before reading it back.
             await UniTask.Yield();

@@ -162,10 +162,12 @@ test('plugin patch: a failed save keeps the result ok and the warning and restor
   const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
   assert.match(byName.warudo_plugin_patch.description, /restore/);
   assert.match(byName.warudo_plugin_patch.description, /NOT restored by scene snapshots/);
+  assert.match(byName.warudo_plugin_patch.description, /restore\.unrestorable/);
+  assert.match(byName.warudo_plugin_patch.description, /retried call.*before values of the first attempt/);
   const warning = 'PERSIST_FAILED: live value changed but not saved; it reverts on restart';
   const runtime = await startFakeRuntime({
     handler: (op, params) => (op === 'plugin.patch'
-      ? { before: { Enabled: true }, after: params.fields, persisted: false, persistError: 'disk full', warning, restore: { pluginId: params.pluginId, fields: { Enabled: true } } }
+      ? { before: { Enabled: true }, after: params.fields, persisted: false, persistError: 'disk full', warning, restore: { pluginId: params.pluginId, fields: { Enabled: true }, record: 'runtime/snapshots/abc.plugin.json', unrestorable: ['Token'] } }
       : { leaseOwner: 'agent-a' }),
   });
   try {
@@ -174,7 +176,7 @@ test('plugin patch: a failed save keeps the result ok and the warning and restor
     assert.equal(patched.result.isError, false);
     const data = JSON.parse(patched.result.content[0].text);
     assert.equal(data.warning, warning);
-    assert.deepEqual(data.restore, { pluginId: 'Warudo.NiloToon', fields: { Enabled: true } });
+    assert.deepEqual(data.restore, { pluginId: 'Warudo.NiloToon', fields: { Enabled: true }, record: 'runtime/snapshots/abc.plugin.json', unrestorable: ['Token'] });
   } finally {
     await runtime.stop();
   }
