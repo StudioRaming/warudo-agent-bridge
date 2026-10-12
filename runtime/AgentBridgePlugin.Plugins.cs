@@ -42,16 +42,19 @@ namespace StudioRaming.WarudoAgentBridge
             };
         }
 
-        // True when the value read back through FieldValue differs from the raw string (redacted or truncated), also inside lists.
-        static bool IsLossy(object raw, JToken shown)
+        // A before value is restorable when ConvertFieldValue (side-effect free) turns the reported value back into a value, and a string
+        // was not redacted or truncated on the way out (ConvertFieldValue would accept "REDACTED" as a plain string).
+        // Only SafeFieldType fields reach a patch, so lists and structured data (placeholders) cannot appear here.
+        bool CanRestore(Plugin plugin, string path, object raw, JToken shown)
         {
-            if (raw is string) return (string)raw != (string)shown;
-            var list = raw as System.Collections.IList;
-            var array = shown as JArray;
-            if (list == null || array == null) return false;
-            if (list.Count != array.Count) return true;
-            for (int index = 0; index < list.Count; index++) if (IsLossy(list[index], array[index])) return true;
-            return false;
+            if (raw is string && (string)raw != (string)shown) return false;
+            try
+            {
+                string key;
+                ConvertFieldValue(shown, OwnerOf(plugin, path, out key).GetDataInputPort(key).Type);
+                return true;
+            }
+            catch (Exception) { return false; }
         }
 
         async UniTask<object> PluginOperation(string op, JObject p)
@@ -75,8 +78,8 @@ namespace StudioRaming.WarudoAgentBridge
             // Persist exactly as WARUDO's Settings tab does (PluginManager.SavePluginData, which writes
             // Plugins/Data/<id>.json), so the value survives a restart.
             // Scene snapshots do not cover plugin values, so keep the before values on disk (same 32-hex id prefix as scene snapshots,
-            // so snapshot cleanup treats it as one group) and return them as a ready-to-send restore. Strings that FieldValue redacted
-            // or truncated are never written or returned as restorable values; they are listed in restore.unrestorable instead.
+            // so snapshot cleanup treats it as one group) and return them as a ready-to-send restore. Values that cannot be passed
+            // back (redacted or truncated strings, out-of-range numbers, assets with no open scene) are never written or returned as restorable values; they are listed in restore.unrestorable instead.
             string pluginId = plugin.Type.PluginType.id;
             string recordName = activeRequest.Replace("-", "") + ".plugin.json";
             var restorable = new JObject();
@@ -86,7 +89,7 @@ namespace StudioRaming.WarudoAgentBridge
                 {
                     foreach (var property in before.Properties())
                     {
-                        if (IsLossy(raw[property.Name], property.Value)) unrestorable.Add(property.Name);
+                        if (!CanRestore(plugin, property.Name, raw[property.Name], property.Value)) unrestorable.Add(property.Name);
                         else restorable[property.Name] = property.Value.DeepClone();
                     }
                     AtomicWrite(Path.Combine(root, "snapshots", recordName),
