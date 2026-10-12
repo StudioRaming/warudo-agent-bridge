@@ -275,9 +275,16 @@ namespace StudioRaming.WarudoAgentBridge
             {
                 try
                 {
+                    // Move to a staging name first: if that fails (a tailer holds the file) the old commands.1.jsonl is untouched.
+                    // A staging file left by an earlier failed rotation is finished instead of re-moving the log over it.
                     string rotated = Path.Combine(root, "commands.1.jsonl");
-                    if (File.Exists(rotated)) File.Delete(rotated);
-                    if (File.Exists(log)) File.Move(log, rotated);
+                    string staging = Path.Combine(root, "commands.rotating");
+                    if (!File.Exists(staging) && File.Exists(log)) File.Move(log, staging);
+                    if (File.Exists(staging))
+                    {
+                        if (File.Exists(rotated)) File.Delete(rotated);
+                        File.Move(staging, rotated);
+                    }
                     commandLogRotationNeeded = false;
                 }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
