@@ -39,16 +39,20 @@ namespace StudioRaming.WarudoAgentBridge
             return false;
         }
 
-        static MemberInfo MagicaMember(Type type, string name, int argCount)
+        // Properties and fields may be non-public but are only read (getter, never a setter); methods must be public
+        // and match the exact parameter types, so an overload that mutates state can never be picked by name.
+        static MemberInfo MagicaMember(Type type, string name, Type[] argTypes)
         {
-            string key = type.FullName + "|" + name + "|" + argCount;
+            string key = type.FullName + "|" + name + "|" + string.Join(",", argTypes.Select(t => t.FullName).ToArray());
             MemberInfo found;
             if (magicaMembers.TryGetValue(key, out found)) return found;
-            if (argCount == 0)
+            if (argTypes.Length == 0)
             {
-                found = type.GetProperty(name, MagicaFlags, null, null, System.Type.EmptyTypes, null) ?? (MemberInfo)type.GetField(name, MagicaFlags);
+                var property = type.GetProperty(name, MagicaFlags, null, null, System.Type.EmptyTypes, null);
+                if (property != null && property.GetGetMethod(true) != null) found = property;
+                found = found ?? type.GetField(name, MagicaFlags);
             }
-            found = found ?? type.GetMethods(MagicaFlags).FirstOrDefault(m => m.Name == name && m.GetParameters().Length == argCount);
+            found = found ?? type.GetMethod(name, BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static, null, argTypes, null);
             magicaMembers[key] = found;
             return found;
         }
@@ -59,7 +63,7 @@ namespace StudioRaming.WarudoAgentBridge
             value = null;
             Type type = target != null ? target.GetType() : staticType;
             if (type == null) { notes.Add(name + ": owner is missing."); return false; }
-            MemberInfo member = MagicaMember(type, name, args.Length);
+            MemberInfo member = MagicaMember(type, name, args.Select(x => x.GetType()).ToArray());
             if (member == null) { notes.Add(type.Name + "." + name + " not found in this MagicaCloth2 version."); return false; }
             try
             {
@@ -102,7 +106,7 @@ namespace StudioRaming.WarudoAgentBridge
             Type type = value.GetType();
             if (type.IsValueType)
             {
-                MemberInfo bits = MagicaMember(type, "Value", 0);
+                MemberInfo bits = MagicaMember(type, "Value", System.Type.EmptyTypes);
                 try
                 {
                     if (bits is PropertyInfo) return FieldValue(((PropertyInfo)bits).GetValue(value, null));
