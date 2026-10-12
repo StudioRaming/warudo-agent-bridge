@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Runtime: an access-denied error while saving a request result (response, `commands.jsonl`, `.claimed` cleanup) no longer leaves the bridge busy forever; each step is guarded separately and busy is always released. `commands.jsonl` rotation now happens on the main thread right before an append instead of copy-then-truncate on a thread pool, so no log line is lost.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
