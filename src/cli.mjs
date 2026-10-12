@@ -84,6 +84,7 @@ function printInstallReport(report, options) {
   print(`WARUDO Agent Bridge ${report.version}`);
   print(`  home:     ${report.home}`);
   if (report.legacyMigrated) print(`  migrated 0.1 files to ${report.backups}`);
+  if (report.source.dirty) print(`  WARNING: installing uncommitted changes from ${report.source.root} (${report.source.dirtyFiles} files)`);
   const runtime = report.runtime;
   if (runtime.status === 'installed' || runtime.status === 'unchanged') {
     print(`  runtime:  ${runtime.status === 'unchanged' ? 'already up to date' : runtime.target}${runtime.previousVersion && runtime.status === 'installed' ? ` (was ${runtime.previousVersion})` : ''}`);

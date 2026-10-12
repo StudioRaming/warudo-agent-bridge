@@ -326,7 +326,7 @@ To check everything at once:
 npx --yes @studioraming/warudo-agent-bridge@latest doctor
 ```
 
-Any line that says `FAIL` is the problem (`INFO` lines are only information). If you still cannot fix it, copy that output and open an [issue](https://github.com/StudioRaming/warudo-agent-bridge/issues).
+Any line that says `FAIL` is the problem (`INFO` lines are only information). `doctor` also starts the installed MCP server for a moment (`mcp self-test`) and checks that its tool list is one an AI app accepts, and `app matches receipt` flags installed files that were changed or copied by hand after install. If you still cannot fix it, copy that output and open an [issue](https://github.com/StudioRaming/warudo-agent-bridge/issues).
 
 ## Advanced
 

@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { parseLibraryFolders, findWarudo, warudoLayout } from '../src/warudo-locate.mjs';
 import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer } from '../src/clients.mjs';
-import { installRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
+import { install, installSource, appHashOf, hashTree, installRuntime, PACKAGE_ROOT, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wab-install-'));
@@ -155,4 +156,48 @@ test('reinstalling an unchanged runtime touches no file in Playground', () => {
   assert.equal(fs.statSync(file).mtimeMs, before);
   assert.equal(fs.existsSync(path.join(base, 'b2')), false, 'no backup when nothing changed');
   fs.rmSync(base, { recursive: true, force: true });
+});
+
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
+
+test('installSource reports the commit and whether the git tree is dirty', () => {
+  const repo = temp();
+  git(repo, 'init', '-q');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'one');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'first');
+  const clean = installSource(repo);
+  assert.deepEqual(clean, { kind: 'git', root: repo, commit: git(repo, 'rev-parse', 'HEAD'), dirty: false, dirtyFiles: 0 });
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'two');
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'new');
+  const dirty = installSource(repo);
+  assert.equal(dirty.dirty, true);
+  assert.equal(dirty.dirtyFiles, 2);
+  assert.equal(dirty.commit, clean.commit);
+  fs.rmSync(repo, { recursive: true, force: true });
+});
+
+test('a folder without .git is a package source with no commit', () => {
+  const dir = temp();
+  assert.deepEqual(installSource(dir), { kind: 'package', root: dir, commit: null, dirty: false, dirtyFiles: 0 });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the install receipt records the source and hashes of what was installed', () => {
+  const home = temp();
+  const report = install({ home, skipRuntime: true, clients: 'none' });
+  const receipt = JSON.parse(fs.readFileSync(path.join(home, 'install-receipt.json'), 'utf8'));
+  assert.equal(receipt.source.root, PACKAGE_ROOT);
+  assert.equal(receipt.source.commit, git(PACKAGE_ROOT, 'rev-parse', 'HEAD'));
+  assert.equal(typeof receipt.source.dirty, 'boolean');
+  assert.equal(receipt.appHash, appHashOf(path.join(home, 'app')));
+  assert.equal(receipt.appHash, report.appHash);
+  assert.match(receipt.appHash, /^[0-9a-f]{64}$/);
+  assert.equal(receipt.runtimeHash, null, 'runtime was skipped');
+  // The hash follows the installed files: one byte changed in app/src changes it.
+  const before = hashTree(path.join(home, 'app', 'src'));
+  fs.appendFileSync(path.join(home, 'app', 'src', 'version.mjs'), '// hand edit');
+  assert.notEqual(hashTree(path.join(home, 'app', 'src')), before);
+  assert.notEqual(appHashOf(path.join(home, 'app')), receipt.appHash);
+  fs.rmSync(home, { recursive: true, force: true });
 });
