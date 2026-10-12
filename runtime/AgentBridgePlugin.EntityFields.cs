@@ -164,6 +164,8 @@ namespace StudioRaming.WarudoAgentBridge
                 if (token == null || token.Type == JTokenType.Null || (token.Type == JTokenType.String && (string)token == "")) return null;
                 Guid id;
                 if (!Guid.TryParse((string)token, out id)) throw new ArgumentException("Asset reference must be an asset UUID (or empty to clear).");
+                // Plugins exist without a scene, but an asset reference resolves against the open one.
+                if (Context.OpenedScene == null) throw new InvalidOperationException("NO_SCENE: asset-typed fields need an open scene.");
                 Asset reference = Context.OpenedScene.GetAsset(id);
                 if (reference == null || !type.IsInstanceOfType(reference)) throw new ArgumentException("Asset reference does not exist or has the wrong type (" + type.Name + ").");
                 return reference;
@@ -173,7 +175,8 @@ namespace StudioRaming.WarudoAgentBridge
 
         // persist, when given, runs after a successful patch (plugin settings are saved the way WARUDO's Settings tab saves them).
         // A save failure is reported, not thrown: the live values are already applied and the caller needs the before/after.
-        object EntityPatch(Entity entity, JObject fields, object header, Action persist = null)
+        // beforeApply, when given, receives the before values after validation and before any value changes; if it throws, nothing changed.
+        object EntityPatch(Entity entity, JObject fields, object header, Action persist = null, Action<JObject> beforeApply = null)
         {
             if (fields == null || fields.Count == 0 || fields.Count > 40) throw new ArgumentException("fields must contain 1..40 entries.");
             var prepared = new List<KeyValuePair<string, object>>();
@@ -192,6 +195,7 @@ namespace StudioRaming.WarudoAgentBridge
                 beforeValues[path] = owner.GetDataInput(key);
                 before[path] = FieldValue(beforeValues[path]);
             }
+            beforeApply?.Invoke(before);
             var applied = new List<string>();
             try
             {

@@ -1,6 +1,8 @@
 using System;
+using System.IO;
 using System.Linq;
 using Cysharp.Threading.Tasks;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using Warudo.Core;
 using Warudo.Core.Plugins;
@@ -11,7 +13,7 @@ namespace StudioRaming.WarudoAgentBridge
     // kind of entity as assets and nodes, so the shared field read/patch code applies unchanged.
     public sealed partial class AgentBridgePlugin
     {
-        // Plugins exist without an open scene, so none of these operations needs one.
+        // Plugin operations themselves need no open scene; only an asset-typed field value is resolved against one (NO_SCENE otherwise).
         const string PluginRestartNote = "WARUDO exposes no restart signal for plugin data inputs (PluginLoadChangeResult.requiresRestart " +
             "only covers enabling or disabling a plugin mod), so restartReported is always false. Read the state back, or check the " +
             "renderingPipeline before/after, to see whether the change took effect live.";
@@ -60,7 +62,13 @@ namespace StudioRaming.WarudoAgentBridge
             string pipelineBefore = Context.RenderingPipelineManager.CurrentPipeline.ToString();
             // Persist exactly as WARUDO's Settings tab does (PluginManager.SavePluginData, which writes
             // Plugins/Data/<id>.json), so the value survives a restart.
-            JObject result = JObject.FromObject(EntityPatch(plugin, p["fields"] as JObject, header, () => Context.PluginManager.SavePluginData(plugin)));
+            // Scene snapshots do not cover plugin values, so keep the before values on disk (same 32-hex id prefix as scene snapshots,
+            // so snapshot cleanup treats it as one group) and return them as a ready-to-send restore.
+            JObject result = JObject.FromObject(EntityPatch(plugin, p["fields"] as JObject, header, () => Context.PluginManager.SavePluginData(plugin),
+                before => AtomicWrite(Path.Combine(root, "snapshots", activeRequest.Replace("-", "") + ".plugin.json"),
+                    JsonConvert.SerializeObject(new { pluginId = plugin.Type.PluginType.id, before, utc = DateTime.UtcNow.ToString("o"), owner = leaseOwner }))));
+            result["restore"] = JObject.FromObject(new { pluginId = plugin.Type.PluginType.id, fields = result["before"] });
+            if ((bool?)result["persisted"] != true) result["warning"] = "PERSIST_FAILED: live value changed but not saved; it reverts on restart";
             // Watchers such as NiloToon's Enabled switch the render pipeline; give them a frame before reading it back.
             await UniTask.Yield();
             result["renderingPipeline"] = JObject.FromObject(new { before = pipelineBefore, after = Context.RenderingPipelineManager.CurrentPipeline.ToString() });

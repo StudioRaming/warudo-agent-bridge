@@ -158,6 +158,28 @@ test('plugin settings tools: reads need no lease, a patch takes it, ids are requ
   }
 });
 
+test('plugin patch: a failed save keeps the result ok and the warning and restore reach the agent', async () => {
+  const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
+  assert.match(byName.warudo_plugin_patch.description, /restore/);
+  assert.match(byName.warudo_plugin_patch.description, /NOT restored by scene snapshots/);
+  const warning = 'PERSIST_FAILED: live value changed but not saved; it reverts on restart';
+  const runtime = await startFakeRuntime({
+    handler: (op, params) => (op === 'plugin.patch'
+      ? { before: { Enabled: true }, after: params.fields, persisted: false, persistError: 'disk full', warning, restore: { pluginId: params.pluginId, fields: { Enabled: true } } }
+      : { leaseOwner: 'agent-a' }),
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const patched = await call(server, 1, 'tools/call', { name: 'warudo_plugin_patch', arguments: { pluginId: 'Warudo.NiloToon', fields: { Enabled: false } } });
+    assert.equal(patched.result.isError, false);
+    const data = JSON.parse(patched.result.content[0].text);
+    assert.equal(data.warning, warning);
+    assert.deepEqual(data.restore, { pluginId: 'Warudo.NiloToon', fields: { Enabled: true } });
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('captures come back as image content and structured content follows the negotiated version', async () => {
   const runtime = await startFakeRuntime({
     handler: async (op) => {
