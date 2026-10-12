@@ -33,3 +33,11 @@ test("scene-protection regex matches every preview slot name", () => {
   assert.ok(!re.test("MyPose.anim"));
   assert.ok(!re.test("_AgentPose_b90d14d1_c.anim"));
 });
+
+// Saved scenes may sit in subfolders of Scenes; a non-recursive listing would miss them, drop their
+// characters' pose state as orphans and leave their slot files unprotected.
+test("every saved-scene listing in Maintenance.cs includes subfolders", () => {
+  const lines = maintenance.split("\n").filter((line) => /\b(GetFiles|EnumerateFiles)\(/.test(line) && /scene/i.test(line));
+  assert.ok(lines.length > 0, "no saved-scene listing found in Maintenance.cs");
+  for (const line of lines) assert.match(line, /SearchOption\.AllDirectories/, line.trim());
+});

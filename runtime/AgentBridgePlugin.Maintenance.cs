@@ -133,8 +133,10 @@ namespace StudioRaming.WarudoAgentBridge
             if ((wantPreviews || wantOrphans) && !string.IsNullOrEmpty(plan.ScenesDir))
             {
                 FileInfo[] sceneFiles = new FileInfo[0];
-                try { if (Directory.Exists(plan.ScenesDir)) sceneFiles = new DirectoryInfo(plan.ScenesDir).GetFiles("*.json"); else scanned = false; }
+                // AllDirectories: saved scenes may be filed in subfolders. A locked subfolder throws here.
+                try { if (Directory.Exists(plan.ScenesDir)) sceneFiles = new DirectoryInfo(plan.ScenesDir).GetFiles("*.json", SearchOption.AllDirectories); else scanned = false; }
                 catch (IOException) { scanned = false; }
+                catch (UnauthorizedAccessException) { scanned = false; }
                 foreach (FileInfo scene in sceneFiles)
                 {
                     try
