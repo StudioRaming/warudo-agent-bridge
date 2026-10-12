@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 using Warudo.Core;
+using Warudo.Plugins.Core.Assets.Character;
 
 namespace StudioRaming.WarudoAgentBridge
 {
@@ -12,7 +13,7 @@ namespace StudioRaming.WarudoAgentBridge
     public sealed partial class AgentBridgePlugin
     {
         const string PosePreviewPrefix = "_AgentPose_";
-        static readonly System.Text.RegularExpressions.Regex PosePreviewReference = new System.Text.RegularExpressions.Regex(@"_AgentPose_[0-9a-f]{8}_[0-9a-f]{8}\.anim");
+        static readonly System.Text.RegularExpressions.Regex PosePreviewReference = new System.Text.RegularExpressions.Regex(@"_AgentPose_[0-9a-f]{8}_(?:[ab]|[0-9a-f]{8})\.anim", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         sealed class CleanupPlan
         {
@@ -20,6 +21,8 @@ namespace StudioRaming.WarudoAgentBridge
             public RetentionPolicy Policy;
             public HashSet<string> Protected;
             public bool DryRun;
+            // Characters whose pose state is no longer backed by the open scene or a saved scene.
+            public List<string> OrphanPoses = new List<string>();
         }
 
         void ScheduleMaintenance()
@@ -48,8 +51,45 @@ namespace StudioRaming.WarudoAgentBridge
                 scenes = Context.PersistentDataManager.GetFullPath("Scenes");
             }
             catch (Exception) { }
-            var protectedFiles = new HashSet<string>(ActivePoseFiles().Select(SamePath), StringComparer.OrdinalIgnoreCase);
-            return new CleanupPlan { Root = root, AnimationsDir = animations, ScenesDir = scenes, Policy = retention, Protected = protectedFiles, DryRun = dryRun };
+            // Runs on the main thread, which owns pose state; the thread pool never touches it.
+            HashSet<Guid> orphans = FindOrphanPoses(scenes);
+            var protectedFiles = new HashSet<string>(ActivePoseFiles(orphans).Select(SamePath), StringComparer.OrdinalIgnoreCase);
+            var plan = new CleanupPlan { Root = root, AnimationsDir = animations, ScenesDir = scenes, Policy = retention, Protected = protectedFiles, DryRun = dryRun };
+            plan.OrphanPoses.AddRange(orphans.Select(id => id.ToString()));
+            if (!dryRun && orphans.Count > 0)
+            {
+                foreach (Guid id in orphans) poses.Remove(id);
+                SavePoseState();
+            }
+            return plan;
+        }
+
+        // Pose state is kept on purpose when a character is deleted (see Character.cs), so nothing
+        // else ever drops it. A state is orphaned when its character is neither in the open scene
+        // nor mentioned by any saved scene. Any doubt (scene list unreadable) keeps every state.
+        HashSet<Guid> FindOrphanPoses(string scenesDir)
+        {
+            var orphans = new HashSet<Guid>();
+            if (poses.Count == 0 || string.IsNullOrEmpty(scenesDir) || Context.OpenedScene == null) return orphans;
+            var remaining = new HashSet<Guid>(poses.Keys);
+            try
+            {
+                foreach (CharacterAsset c in Context.OpenedScene.GetAssets().Values.OfType<CharacterAsset>()) remaining.Remove(c.Id);
+                if (remaining.Count > 0 && Directory.Exists(scenesDir))
+                    foreach (FileInfo scene in new DirectoryInfo(scenesDir).GetFiles("*.json"))
+                    {
+                        string text = File.ReadAllText(scene.FullName);
+                        remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
+                        if (remaining.Count == 0) break;
+                    }
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning("[WARUDO Agent Bridge] Could not check pose state against scenes, keeping it: " + e.Message);
+                return orphans;
+            }
+            orphans.UnionWith(remaining);
+            return orphans;
         }
 
         // WARUDO's data paths use '/', FileInfo.FullName uses '\'. Compare paths only in this form.
@@ -111,6 +151,7 @@ namespace StudioRaming.WarudoAgentBridge
                     catch (IOException) { rotated = false; }
                 }
             }
+            report["orphanPoseStates"] = plan.OrphanPoses;
             report["commandLogRotated"] = rotated;
             report["dryRun"] = plan.DryRun;
             return report;
