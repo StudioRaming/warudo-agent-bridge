@@ -163,6 +163,9 @@ test('plugin patch: a failed save keeps the result ok and the warning and restor
   assert.match(byName.warudo_plugin_patch.description, /restore/);
   assert.match(byName.warudo_plugin_patch.description, /NOT restored by scene snapshots/);
   assert.match(byName.warudo_plugin_patch.description, /restore\.unrestorable/);
+  assert.equal(byName.warudo_plugin_patch.inputSchema.properties.allowUnrestorable.type, 'boolean');
+  assert.match(byName.warudo_plugin_patch.description, /UNRESTORABLE/);
+  assert.match(byName.warudo_plugin_patch.description, /restore\.fields is omitted/);
   assert.match(byName.warudo_plugin_patch.description, /retried call.*before values of the first attempt/);
   const warning = 'PERSIST_FAILED: live value changed but not saved; it reverts on restart';
   const runtime = await startFakeRuntime({

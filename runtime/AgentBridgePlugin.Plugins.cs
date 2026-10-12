@@ -87,6 +87,11 @@ namespace StudioRaming.WarudoAgentBridge
             JObject result = JObject.FromObject(EntityPatch(plugin, p["fields"] as JObject, header, () => Context.PluginManager.SavePluginData(plugin),
                 (before, raw) =>
                 {
+                    // Overwriting a value the reply cannot show destroys it for good, so refuse unless the caller opts in. Nothing has changed yet.
+                    var hidden = before.Properties().Where(property => raw[property.Name] is string && (string)raw[property.Name] != (string)property.Value).Select(property => property.Name).ToArray();
+                    if (hidden.Length > 0 && (bool?)p["allowUnrestorable"] != true)
+                        throw new InvalidOperationException("UNRESTORABLE: " + string.Join(", ", hidden) +
+                            " hold a value the reply cannot show (redacted or truncated); pass allowUnrestorable: true to overwrite anyway");
                     foreach (var property in before.Properties())
                     {
                         if (!CanRestore(plugin, property.Name, raw[property.Name], property.Value)) unrestorable.Add(property.Name);
@@ -95,7 +100,8 @@ namespace StudioRaming.WarudoAgentBridge
                     AtomicWrite(Path.Combine(root, "snapshots", recordName),
                         JsonConvert.SerializeObject(new { pluginId, before = restorable, unrestorable, utc = DateTime.UtcNow.ToString("o"), owner = leaseOwner }));
                 }));
-            var restore = new JObject { ["pluginId"] = pluginId, ["fields"] = restorable, ["record"] = "runtime/snapshots/" + recordName };
+            var restore = new JObject { ["pluginId"] = pluginId, ["record"] = "runtime/snapshots/" + recordName };
+            if (restorable.Count > 0) restore["fields"] = restorable;
             if (unrestorable.Count > 0) restore["unrestorable"] = unrestorable;
             result["restore"] = restore;
             if ((bool?)result["persisted"] != true) result["warning"] = "PERSIST_FAILED: live value changed but not saved; it reverts on restart";
