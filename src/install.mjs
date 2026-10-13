@@ -34,12 +34,46 @@ export function runtimeVersionOf(dir) {
   return null;
 }
 
+// Not fs.cpSync or fs.rmSync: on Windows they end the process with no message when the path holds CJK letters
+// (Node 22.21 cpSync 0xC0000005, Node 24.11 both 0xC0000409; fine in 24.19), and the home sits in the user's
+// profile, whose name is often Korean or Japanese. The calls below handle such paths on every Node we support.
+function copyTree(from, to) {
+  if (fs.statSync(from).isDirectory()) {
+    fs.mkdirSync(to, { recursive: true });
+    for (const name of fs.readdirSync(from)) copyTree(path.join(from, name), path.join(to, name));
+  } else {
+    fs.copyFileSync(from, to);
+  }
+}
+
+function removeTree(target) {
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (stat.isDirectory()) {
+    for (const name of fs.readdirSync(target)) removeTree(path.join(target, name));
+    fs.rmdirSync(target);
+    return;
+  }
+  try {
+    fs.unlinkSync(target);
+  } catch (error) {
+    if (stat.isSymbolicLink() && (error.code === 'EPERM' || error.code === 'EISDIR')) fs.rmdirSync(target); // a directory link
+    else if (error.code === 'EPERM') { fs.chmodSync(target, 0o666); fs.unlinkSync(target); } // a read-only file
+    else throw error;
+  }
+}
+
 function moveToBackup(target, backupRoot, label) {
   if (!fs.existsSync(target)) return null;
   const destination = path.join(backupRoot, label);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.cpSync(target, destination, { recursive: true });
-  fs.rmSync(target, { recursive: true, force: true });
+  copyTree(target, destination);
+  removeTree(target);
   return destination;
 }
 
@@ -157,7 +191,7 @@ function installApp(home, backupRoot) {
   fs.mkdirSync(target, { recursive: true });
   for (const entry of APP_ENTRIES) {
     const from = path.join(PACKAGE_ROOT, entry);
-    if (fs.existsSync(from)) fs.cpSync(from, path.join(target, entry), { recursive: true });
+    if (fs.existsSync(from)) copyTree(from, path.join(target, entry));
   }
   return { target, copied: true };
 }
@@ -245,7 +279,7 @@ export function uninstall(options = {}) {
   report.clients = resolveClients(options.clients || 'auto', { ...detectClients() }).map((client) => unregisterClient(client, { backupDir: path.join(backupRoot, 'client-configs') }));
   if (options.purge) {
     for (const entry of fs.readdirSync(home)) {
-      if (entry !== 'backups') fs.rmSync(path.join(home, entry), { recursive: true, force: true });
+      if (entry !== 'backups') removeTree(path.join(home, entry));
     }
     report.purged = true;
   }
