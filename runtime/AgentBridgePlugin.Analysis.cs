@@ -92,7 +92,7 @@ namespace StudioRaming.WarudoAgentBridge
             { "right leg", "teal: thigh dark, shin light, foot pale" },
             { "head", "yellow (magenta line = where the face points)" },
             { "torso", "light gray" },
-            { "floor", "grid at the character's feet; green arrow = character facing" },
+            { "floor", "grid at the character's root height (under its feet when it stands); green arrow = character facing" },
         };
 
         async UniTask<object> AnalysisCapture(JObject p)

@@ -7,6 +7,7 @@
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
+- `warudo_analysis_capture` says what its numbers measure. The contacts height is the lowest joint centre above the floor, so a foot flat on the floor reads a few cm, not 0 (the mesh height is in `floorClearance`); the floor is the character's root height; `joints` leaves out finger base and middle joints and joints behind the camera.
 
 ## 0.2.0 - 2026-09-28
 
