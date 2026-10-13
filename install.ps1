@@ -16,7 +16,8 @@
 
 function Install-WarudoAgentBridge {
   param(
-    [string]$Clients = $env:WARUDO_AGENT_BRIDGE_CLIENTS,
+    # string[]: PowerShell parses -Clients claude-code,codex as an array, and [string] would join it with a space.
+    [string[]]$Clients = $env:WARUDO_AGENT_BRIDGE_CLIENTS,
     [string]$Warudo = $env:WARUDO_PATH,
     [string]$Source = $env:WARUDO_AGENT_BRIDGE_SOURCE,
     [switch]$SkipRuntime
@@ -63,7 +64,7 @@ function Install-WarudoAgentBridge {
   }
 
   $arguments = @('--yes', $Source, 'install')
-  if ($Clients) { $arguments += @('--clients', $Clients) }
+  if ($Clients) { $arguments += @('--clients', ($Clients -join ',')) }
   if ($Warudo) { $arguments += @('--warudo', $Warudo) }
   if ($SkipRuntime) { $arguments += '--skip-runtime' }
 
