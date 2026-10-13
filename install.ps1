@@ -65,14 +65,18 @@ function Install-WarudoAgentBridge {
 
   $arguments = @('--yes', $Source, 'install')
   if ($Clients) { $arguments += @('--clients', ($Clients -join ',')) }
-  if ($Warudo) { $arguments += @('--warudo', $Warudo) }
+  # Trailing \ dropped (a drive root keeps its own): Windows PowerShell 5.1 quotes a value with a space as
+  # "D:\Steam Library\Warudo\" and node reads the final \" as a literal quote.
+  if ($Warudo) { $arguments += @('--warudo', ($Warudo -replace '(?<=[^\\:])\\+$', '')) }
   if ($SkipRuntime) { $arguments += '--skip-runtime' }
 
   # Not & npx: PowerShell resolves it to npx.ps1, which the Windows default execution policy (Restricted) refuses
   # to load while irm | iex itself still runs. npx.cmd would pass the arguments through cmd.exe, which cuts a
   # folder name at & or ^ and expands %NAME%, so run npm's npx-cli.js with node the way both of them do.
   # A shim without npm beside it (volta, scoop) is called as it is.
-  $npx = Get-Command npx.cmd, npx.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  # -All keeps PATH order, so this is the npx the user would get; the extensionless npx is the sh script.
+  $npx = Get-Command npx -CommandType Application -All -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in '.cmd', '.exe' } | Select-Object -First 1
   if (-not $npx) {
     Write-Host 'npx was not found next to Node.js. Reinstall Node.js LTS from https://nodejs.org, open a new PowerShell window and run this installer again.' -ForegroundColor Red
     return

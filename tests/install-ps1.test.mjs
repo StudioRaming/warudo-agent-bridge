@@ -54,6 +54,9 @@ test('install.ps1 keeps a -Warudo folder name intact, including characters cmd.e
   for (const folder of ['C:\\Program Files (x86)\\Steam\\steamapps\\common\\Warudo', 'D:\\게임 라이브러리\\Warudo', 'D:\\A&B^C\\50%PATH%\\Warudo']) {
     assert.deepEqual(npxArguments(`-Warudo '${folder}'`), [...INSTALL, '--warudo', folder]);
   }
+  // Tab completion ends a folder with \. Windows PowerShell 5.1 then passes "D:\Steam Library\Warudo\" and node
+  // reads the final \" as a literal quote.
+  assert.deepEqual(npxArguments("-Warudo 'D:\\Steam Library\\Warudo\\'"), [...INSTALL, '--warudo', 'D:\\Steam Library\\Warudo']);
 });
 
 test('install.ps1 passes -Clients a,b to the CLI as one comma-separated value', windowsOnly, () => {

@@ -316,7 +316,7 @@ Run the install command from [Step 2](#step-2-paste-the-install-command) again. 
 | AI says "bridge is down" or "cannot connect" | Start WARUDO, wait 30 seconds, then ask again. If it still fails, run `doctor` below. |
 | AI app does not show tools | Fully close the AI app (including system tray), reopen, and open a **new chat**. If the install result did not show the app name, run the command from [Connect to an AI app](#connect-to-an-ai-app). |
 | `The term 'npx.cmd' is not recognized ...` (or `'node'`) | If you just installed Node.js, close PowerShell and open a new window, then try again. |
-| `npx.ps1 cannot be loaded because running scripts is disabled on this system` | PowerShell blocks `npx` under its default settings. Type `npx.cmd` instead of `npx` (the commands in this guide already do). |
+| `File ...npx.ps1 cannot be loaded because running scripts is disabled on this system` | PowerShell blocks `npx` under its default settings. Type `npx.cmd` instead of `npx` (the commands in this guide already do). |
 | `runtime: warudo-not-found` | Steam library is in a different location. Tell the installer where `Warudo.exe` is: `npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
 | `runtime: NOT installed yet` | The installer found many old-version files and did not replace them while WARUDO is running. Close WARUDO and run install again. |
 | Codex capture times out | Run install again to add `tool_timeout_sec = 180` to the config. |

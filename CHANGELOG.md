@@ -8,6 +8,7 @@
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
 - `install.ps1 -Clients claude-code,codex` (the form its header documents) passes `claude-code,codex` to the installer; PowerShell had joined the list with a space, which the installer rejected as one unknown client.
 - The one-line install works under the Windows default execution policy (Restricted): `install.ps1` ran `npx`, which PowerShell resolved to `npx.ps1` and refused to load, so it stopped before installing anything. It now runs npm's `npx-cli.js` with Node directly, which also keeps `&`, `^` and `%` in a `-Warudo` folder name that `npx.cmd` would pass through cmd.exe. The README commands use `npx.cmd` for the same reason.
+- `install.ps1 -Warudo` drops a trailing `\` (tab completion adds one). With a space in the folder name, Windows PowerShell 5.1 passed it as `\"` and the installer got a stray quote at the end of the path.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
 
 ## 0.2.0 - 2026-09-28
