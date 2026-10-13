@@ -126,24 +126,26 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
       // disk) used to leave Playground with an empty folder and WARUDO with no bridge at all, so put it back.
       if (error.movedEntry) moved.push(error.movedEntry);
       fs.rmSync(staged, { force: true });
+      // The new file is renamed in last, so a target file here is the old runtime, not yet moved: a 0.1 folder
+      // failed before it. Keep it, and put back whatever already left.
       if (!fs.existsSync(targetFile)) {
         try { fs.rmdirSync(target); } catch { /* not empty or already gone */ }
-        let restored = false;
-        let complete = true;
-        for (const { folder, backup, parked } of moved) {
-          try {
-            // force: false fills in what a half-finished removal deleted and leaves the files that stayed.
-            if (backup) fs.cpSync(backup, folder, { recursive: true, force: false });
-            else if (parked && fs.existsSync(parked) && !fs.existsSync(folder)) fs.renameSync(parked, folder);
-            else continue;
-            restored = true;
-          } catch {
-            complete = false;
-          }
-        }
-        if (restored && complete) error.message += ' The previous runtime was put back; run install again.';
-        else if (!complete) error.message += ` Some of the previous runtime could not be put back; copy it from ${backupRoot} or run install again.`;
       }
+      let restored = false;
+      let complete = true;
+      for (const { folder, backup, parked } of moved) {
+        try {
+          // force: false fills in what a half-finished removal deleted and leaves the files that stayed.
+          if (backup) fs.cpSync(backup, folder, { recursive: true, force: false });
+          else if (parked && fs.existsSync(parked) && !fs.existsSync(folder)) fs.renameSync(parked, folder);
+          else continue;
+          restored = true;
+        } catch {
+          complete = false;
+        }
+      }
+      if (restored && complete) error.message += ' The previous runtime was put back; run install again.';
+      else if (!complete) error.message += ` Some of the previous runtime could not be put back; copy it from ${backupRoot} or run install again.`;
       throw error;
     }
   }

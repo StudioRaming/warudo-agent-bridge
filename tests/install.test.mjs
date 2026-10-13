@@ -210,6 +210,40 @@ test('an old runtime folder that is only half removed is put back too', () => {
   }
 });
 
+// The 0.1 folder is moved before the current one, so when it fails the current runtime file is still in place.
+test('a 0.1 folder that is only half removed is put back while the current runtime stays', () => {
+  const base = temp();
+  const layout = warudoLayout(fakeWarudo(base));
+  const legacy = path.join(layout.playground, 'StudioRamingAgentBridge');
+  fs.mkdirSync(legacy);
+  const legacyFiles = { 'AgentBridgePlugin.cs': 'const string Version = "0.1.0"; public sealed partial class AgentBridgePlugin {}', 'Scene.cs': 'partial class AgentBridgePlugin {}' };
+  for (const [name, text] of Object.entries(legacyFiles)) fs.writeFileSync(path.join(legacy, name), text);
+  const folder = path.join(layout.playground, PLAYGROUND_FOLDER);
+  fs.mkdirSync(folder);
+  const current = 'public sealed partial class AgentBridgePlugin { const string Version = "0.1.9"; }\n';
+  fs.writeFileSync(path.join(folder, RUNTIME_FILE), current);
+  const { renameSync, rmSync } = fs;
+  fs.renameSync = (from, to) => {
+    if (from === legacy) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return renameSync(from, to);
+  };
+  fs.rmSync = (target, options) => {
+    if (target !== legacy) return rmSync(target, options);
+    fs.unlinkSync(path.join(legacy, 'Scene.cs'));
+    throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${path.join(legacy, 'AgentBridgePlugin.cs')}'`), { code: 'EPERM' });
+  };
+  try {
+    assert.throws(() => installRuntime(layout, { backupRoot: path.join(base, 'backup') }), /previous runtime was put back/);
+  } finally {
+    fs.renameSync = renameSync;
+    fs.rmSync = rmSync;
+  }
+  for (const [name, text] of Object.entries(legacyFiles)) assert.equal(fs.readFileSync(path.join(legacy, name), 'utf8'), text, name);
+  assert.deepEqual(fs.readdirSync(folder), [RUNTIME_FILE]);
+  assert.equal(fs.readFileSync(path.join(folder, RUNTIME_FILE), 'utf8'), current);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test('reinstalling an unchanged runtime touches no file in Playground', () => {
   const base = temp();
   const layout = warudoLayout(fakeWarudo(base));
