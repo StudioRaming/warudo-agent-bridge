@@ -26,7 +26,7 @@ test('a failed claude mcp add after removing the old entry keeps a record and gi
     const result = registerClient('claude-code', { command: 'node', args: ['C:\\new\\warudo-agent-bridge.mjs', 'mcp'] }, { backupDir });
     assert.equal(result.status, 'failed');
     assert.match(result.command, /^claude mcp add -s user warudo-agent-bridge -- node /);
-    assert.match(result.note, /previous registration was removed/);
+    assert.match(result.note, /previous user-scope registration was removed/);
     assert.match(fs.readFileSync(path.join(backupDir, 'claude-code-mcp-get.txt'), 'utf8'), /Args: C:\\old\\warudo-agent-bridge\.mjs mcp/);
     assert.match(fs.readFileSync(log, 'utf8'), /mcp remove warudo-agent-bridge -s user/);
   } finally {

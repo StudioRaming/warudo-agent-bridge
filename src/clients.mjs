@@ -179,19 +179,21 @@ export function registerClient(client, entry, { backupDir }) {
       const existed = current.status === 0;
       // claude mcp add refuses an existing name, so the old entry is removed first. Keep what it was (the other
       // clients get a file backup), so a failed add below does not lose it without a trace.
+      // mcp get also finds project or local scope entries, which remove -s user leaves alone.
       let previous;
+      let removed = false;
       if (existed) {
         fs.mkdirSync(backupDir, { recursive: true });
         previous = path.join(backupDir, 'claude-code-mcp-get.txt');
         fs.writeFileSync(previous, current.stdout || '');
-        runClaude(['mcp', 'remove', SERVER_NAME, '-s', 'user']);
+        removed = runClaude(['mcp', 'remove', SERVER_NAME, '-s', 'user']).status === 0;
       }
       const added = runClaude(['mcp', 'add', '-s', 'user', SERVER_NAME, '--', entry.command, ...entry.args]);
       if (added.status !== 0) {
         return {
           client, status: 'failed', detail: (added.stderr || added.stdout || String(added.error || '')).trim(),
           command: manualSnippets(entry)['claude-code'],
-          ...(existed ? { note: `The previous registration was removed (it is recorded in ${previous}); run the command to register again.` } : {}),
+          ...(removed ? { note: `The previous user-scope registration was removed (it is recorded in ${previous}); run the command to register again.` } : {}),
         };
       }
       return { client, status: existed ? 'updated' : 'registered', detail: 'user scope' };
