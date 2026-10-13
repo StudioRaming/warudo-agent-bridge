@@ -6,6 +6,9 @@ import { request, readHeartbeat, readEvidencePng, BridgeError, BridgeUnknownErro
 import { startFakeRuntime, deadPid } from './helpers/fake-runtime.mjs';
 
 const listRequests = async (root) => (await fs.readdir(path.join(root, 'requests'))).filter((name) => !name.endsWith('.tmp'));
+// Runs a scenario step after `ms`. When the test already failed, its finally removed the runtime folder and
+// the step fails with ENOENT; that is dropped so the report shows only the real failure.
+const later = (ms, step) => setTimeout(() => Promise.resolve().then(step).catch((error) => { if (error.code !== 'ENOENT') throw error; }), ms);
 
 test('protocol 2 request is claimed, answered, and replayable by requestId', async () => {
   const runtime = await startFakeRuntime({ handler: (op, params) => ({ op, echo: params.value }) });
@@ -45,23 +48,29 @@ test('oversized requests are refused before touching the mailbox', async () => {
 
 test('a dead WARUDO process fails fast instead of waiting for the timeout', async () => {
   const runtime = await startFakeRuntime();
-  runtime.freeze();
-  await runtime.writeState({ pid: await deadPid() });
-  const started = Date.now();
-  await assert.rejects(request('status', {}, { home: runtime.home, owner: 'tester', timeoutMs: 20_000 }), (e) => e instanceof BridgeError && e.code === 'BRIDGE_UNAVAILABLE' && /not running/.test(e.message));
-  assert.ok(Date.now() - started < 1000);
-  await runtime.stop();
+  try {
+    runtime.freeze();
+    await runtime.writeState({ pid: await deadPid() });
+    const started = Date.now();
+    await assert.rejects(request('status', {}, { home: runtime.home, owner: 'tester', timeoutMs: 20_000 }), (e) => e instanceof BridgeError && e.code === 'BRIDGE_UNAVAILABLE' && /not running/.test(e.message));
+    assert.ok(Date.now() - started < 1000);
+  } finally {
+    await runtime.stop();
+  }
 });
 
 test('a bridge that stays stale or unloaded is reported once the reconnect wait runs out', async () => {
   const runtime = await startFakeRuntime();
-  runtime.freeze();
-  const state = JSON.parse(await fs.readFile(path.join(runtime.root, 'state.json'), 'utf8'));
-  await fs.writeFile(path.join(runtime.root, 'state.json'), JSON.stringify({ ...state, heartbeatEpoch: Date.now() - 120_000 }));
-  await assert.rejects(request('status', {}, { home: runtime.home, owner: 'tester', reconnectMs: 300 }), (e) => e.code === 'BRIDGE_UNAVAILABLE' && /heartbeat/.test(e.message));
-  await runtime.writeState({ stopped: true });
-  await assert.rejects(request('status', {}, { home: runtime.home, owner: 'tester', reconnectMs: 300 }), (e) => e.code === 'BRIDGE_UNAVAILABLE' && /unloaded/.test(e.message));
-  await runtime.stop();
+  try {
+    runtime.freeze();
+    const state = JSON.parse(await fs.readFile(path.join(runtime.root, 'state.json'), 'utf8'));
+    await fs.writeFile(path.join(runtime.root, 'state.json'), JSON.stringify({ ...state, heartbeatEpoch: Date.now() - 120_000 }));
+    await assert.rejects(request('status', {}, { home: runtime.home, owner: 'tester', reconnectMs: 300 }), (e) => e.code === 'BRIDGE_UNAVAILABLE' && /heartbeat/.test(e.message));
+    await runtime.writeState({ stopped: true });
+    await assert.rejects(request('status', {}, { home: runtime.home, owner: 'tester', reconnectMs: 300 }), (e) => e.code === 'BRIDGE_UNAVAILABLE' && /unloaded/.test(e.message));
+  } finally {
+    await runtime.stop();
+  }
 });
 
 test('a heartbeat read that lands inside the runtime replacing state.json is read again, not reported as missing', async () => {
@@ -71,11 +80,11 @@ test('a heartbeat read that lands inside the runtime replacing state.json is rea
     const body = await fs.readFile(file, 'utf8');
     runtime.freeze();
     await fs.rm(file);
-    setTimeout(() => fs.writeFile(file, body), 50);
+    later(50, () => fs.writeFile(file, body));
     const { state } = await readHeartbeat(runtime.home);
     assert.equal(state.sessionId, runtime.state.sessionId);
     await fs.writeFile(file, body.slice(0, 20)); // cut off mid-write
-    setTimeout(() => fs.writeFile(file, body), 50);
+    later(50, () => fs.writeFile(file, body));
     assert.equal((await readHeartbeat(runtime.home)).state.sessionId, runtime.state.sessionId);
   } finally {
     await runtime.stop();
@@ -86,7 +95,7 @@ test('a request made during a Playground reload waits for the new bridge and suc
   const runtime = await startFakeRuntime();
   try {
     await runtime.writeState({ stopped: true });
-    setTimeout(() => runtime.writeState({ stopped: false, sessionId: 'after-reload' }), 800);
+    later(800, () => runtime.writeState({ stopped: false, sessionId: 'after-reload' }));
     const reply = await request('status', {}, { home: runtime.home, owner: 'tester', timeoutMs: 5000 });
     assert.equal(reply.ok, true);
     assert.equal(runtime.seen[0].sessionId, 'after-reload');
@@ -119,7 +128,7 @@ test('a request rejected as STALE_SESSION is sent again once, and other failures
 test('a request withdrawn because the bridge reloaded is resent to the new bridge', async () => {
   const runtime = await startFakeRuntime({ claim: false, handler: () => ({ done: true }) });
   try {
-    setTimeout(() => runtime.writeState({ sessionId: 'reloaded' }), 300);
+    later(300, () => runtime.writeState({ sessionId: 'reloaded' }));
     setTimeout(() => { runtime.control.claim = true; }, 1600); // after the client noticed and withdrew
     const reply = await request('camera.zoom', {}, { home: runtime.home, owner: 'tester', timeoutMs: 10_000 });
     assert.deepEqual(reply.data, { done: true });
@@ -133,10 +142,10 @@ test('a request withdrawn because the bridge reloaded is resent to the new bridg
 test('a request the new bridge rejects as stale is resent with the new session', async () => {
   const runtime = await startFakeRuntime({ claim: false, handler: () => ({ done: true }) });
   try {
-    setTimeout(async () => {
+    later(300, async () => {
       await runtime.writeState({ sessionId: 'reloaded' });
       runtime.control.claim = true; // claims the old-session request before the client notices
-    }, 300);
+    });
     const reply = await request('camera.zoom', {}, { home: runtime.home, owner: 'tester', timeoutMs: 10_000 });
     assert.deepEqual(reply.data, { done: true });
     assert.deepEqual(runtime.seen.map((r) => r.sessionId === 'reloaded'), [false, true]);
@@ -177,7 +186,7 @@ test('protocol 1 cannot prove non-execution, so a timeout stays UNKNOWN', async 
 test('a bridge restart while a request waits unclaimed is NOT_EXECUTED without waiting out the timeout', async () => {
   const runtime = await startFakeRuntime({ claim: false });
   try {
-    setTimeout(() => runtime.writeState({ sessionId: 'restarted-session' }), 300);
+    later(300, () => runtime.writeState({ sessionId: 'restarted-session' }));
     const started = Date.now();
     await assert.rejects(request('camera.zoom', {}, { home: runtime.home, owner: 'tester', timeoutMs: 30_000, retry: false }), (e) => e.code === 'NOT_EXECUTED');
     assert.ok(Date.now() - started < 5000);
@@ -190,10 +199,10 @@ test('a reload that interrupts a running request retries it only when the operat
   for (const idempotent of [true, false]) {
     const runtime = await startFakeRuntime({ respond: false, handler: () => ({ value: 1 }) });
     try {
-      setTimeout(async () => {
+      later(300, async () => {
         await runtime.writeState({ sessionId: `reloaded-${idempotent}` });
         runtime.control.respond = true; // the new bridge answers; the claimed request died with the old one
-      }, 300);
+      });
       const attempt = request('camera.get', {}, { home: runtime.home, owner: 'tester', timeoutMs: 10_000, idempotent });
       if (idempotent) {
         assert.deepEqual((await attempt).data, { value: 1 });
