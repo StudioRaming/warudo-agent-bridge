@@ -27,7 +27,7 @@ function findCsc() {
   return sdks[sdks.length - 1];
 }
 
-// Managed assemblies only: native plugins in the folder have no PE "MZ" header.
+// Skip files that are not PE images at all. A native DLL also starts with "MZ"; csc names it (CS0009).
 const references = fs.readdirSync(layout.managed)
   .filter((name) => name.endsWith('.dll'))
   .map((name) => path.join(layout.managed, name))
@@ -44,19 +44,25 @@ function compile(label, sources) {
   const out = path.join(os.tmpdir(), `warudo-agent-bridge-check-${process.pid}.dll`);
   const rsp = path.join(os.tmpdir(), `warudo-agent-bridge-check-${process.pid}.rsp`);
   fs.writeFileSync(rsp, [
-    '/nologo', '/preferreduilang:en-US', '/noconfig', '/nostdlib+', '/target:library', '/langversion:9.0', '/warn:4', '/nowarn:1701,1702',
+    '/nologo', '/preferreduilang:en-US', '/nostdlib+', '/target:library', '/langversion:9.0', '/warn:4', '/nowarn:1701,1702',
     '/define:UNITY_2021_3_OR_NEWER', `/out:"${out}"`,
     ...references.map((file) => `/r:"${file}"`),
     ...sources.map((file) => `"${file}"`),
   ].join('\n'));
   const started = Date.now();
-  const result = spawnSync('dotnet', ['exec', csc, `@${rsp}`], { encoding: 'utf8' });
+  // csc ignores /noconfig inside a response file (CS2023), so it goes on the command line.
+  const result = spawnSync('dotnet', ['exec', csc, '/noconfig', `@${rsp}`], { encoding: 'utf8' });
   fs.rmSync(rsp, { force: true });
   fs.rmSync(out, { force: true });
-  const lines = `${result.stdout}${result.stderr}`.split(/\r?\n/).filter((line) => line.trim());
-  const errors = lines.filter((line) => / error /.test(line));
-  const warnings = lines.filter((line) => / warning /.test(line) && !/CS1701|CS1702|CS8019/.test(line));
+  const lines = `${result.stdout || ''}${result.stderr || ''}`.split(/\r?\n/).filter((line) => line.trim());
+  // Code diagnostics read "file(line,col): error CS0000: ..."; global ones (a reference csc cannot read, an
+  // output file it cannot write) start the line with "error CS0000: ..." and must show too.
+  const diagnostic = (severity, line) => new RegExp(`(^|: )${severity} [A-Z]+\\d+:`).test(line);
+  const errors = lines.filter((line) => diagnostic('error', line));
+  const warnings = lines.filter((line) => diagnostic('warning', line) && !/CS1701|CS1702|CS8019/.test(line));
   for (const line of [...errors, ...warnings]) console.log(line.replace(root + path.sep, ''));
+  // A failure with no diagnostic (dotnet could not start csc, say) still says why.
+  if (result.status !== 0 && !errors.length) for (const line of result.error ? [result.error.message] : lines) console.log(line);
   console.log(`${result.status === 0 ? 'OK' : 'FAILED'} ${label}: ${sources.length} file(s), ${errors.length} errors, ${warnings.length} warnings, ${Date.now() - started} ms`);
   return result.status === 0;
 }
