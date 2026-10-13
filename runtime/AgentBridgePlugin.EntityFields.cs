@@ -201,6 +201,18 @@ namespace StudioRaming.WarudoAgentBridge
             catch (Exception applyError)
             {
                 var rollbackFailures = new List<string>();
+                // The write that threw may have set its value before failing (say in BroadcastDataInput). Put it
+                // back too, and count it as a rollback failure only when the field still differs from before.
+                string failed = prepared[applied.Count].Key;
+                try { Apply(entity, failed, beforeValues[failed]); }
+                catch (Exception)
+                {
+                    string key;
+                    bool unchanged = false;
+                    try { unchanged = JToken.DeepEquals(FieldValue(OwnerOf(entity, failed, out key).GetDataInput(key)), before[failed]); }
+                    catch (Exception) { }
+                    if (!unchanged) rollbackFailures.Add(failed);
+                }
                 foreach (string path in applied)
                 {
                     try { Apply(entity, path, beforeValues[path]); }

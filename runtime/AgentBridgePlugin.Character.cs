@@ -22,6 +22,7 @@ namespace StudioRaming.WarudoAgentBridge
         struct HeldWeight
         {
             public SkinnedMeshRenderer Renderer;
+            public string Mesh, Shape; // to find the renderer again after a model reload
             public int Index;
             public float Weight;
         }
@@ -73,30 +74,41 @@ namespace StudioRaming.WarudoAgentBridge
             foreach (var held in blendShapeOverrides.Values)
             {
                 held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
-                PutBack(held.Entries.Values);
+                PutBack(held.Owner, held.Entries.Values);
             }
             blendShapeOverrides.Clear();
         }
 
-        // The overrides held for this character instance. A scene opened from WARUDO's own UI
-        // destroys the characters without the bridge seeing it, and the new instance can reuse the
-        // id; a hold left on the old instance is dropped here, since it no longer reaches the model.
+        // The overrides held for this character instance. A reopened scene can bring a new instance
+        // with the same id; a hold still left on the old one (OnSceneUnloaded normally releases it)
+        // is dropped here, since it no longer reaches any model.
         BlendShapeOverrides HeldOverrides(CharacterAsset c)
         {
             BlendShapeOverrides held;
             if (!blendShapeOverrides.TryGetValue(c.Id, out held)) return null;
             if (ReferenceEquals(held.Owner, c)) return held;
             held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
-            PutBack(held.Entries.Values);
+            PutBack(held.Owner, held.Entries.Values);
             blendShapeOverrides.Remove(c.Id);
             return null;
         }
 
-        static void PutBack(IEnumerable<BlendShapeOverride> entries)
+        // A renderer that a model reload destroyed is looked up again on the owner's new model, so a
+        // shape whose hold ends there does not stay at the held weight.
+        static void PutBack(CharacterAsset owner, IEnumerable<BlendShapeOverride> entries)
         {
             foreach (BlendShapeOverride entry in entries)
                 foreach (HeldWeight held in entry.Before ?? new List<HeldWeight>())
-                    if (held.Renderer != null) held.Renderer.SetBlendShapeWeight(held.Index, held.Weight);
+                {
+                    SkinnedMeshRenderer renderer = held.Renderer;
+                    int index = held.Index;
+                    if (renderer == null)
+                    {
+                        renderer = MeshRendererOf(owner, held.Mesh);
+                        index = renderer == null ? -1 : renderer.sharedMesh.GetBlendShapeIndex(held.Shape);
+                    }
+                    if (index >= 0) renderer.SetBlendShapeWeight(index, held.Weight);
+                }
         }
 
         // The weights a new hold must restore later. A renderer another hold already covers keeps
@@ -114,12 +126,19 @@ namespace StudioRaming.WarudoAgentBridge
                 foreach (BlendShapeOverride other in existing)
                     foreach (HeldWeight held in other.Before ?? new List<HeldWeight>())
                         if (held.Renderer == renderer && held.Index == index) weight = held.Weight;
-                weights.Add(new HeldWeight { Renderer = renderer, Index = index, Weight = weight });
+                weights.Add(new HeldWeight { Renderer = renderer, Mesh = pair.Key, Shape = shape, Index = index, Weight = weight });
             }
             return weights;
         }
 
-        // Called before a scene change: the characters these refer to are about to be destroyed.
+        // WARUDO calls this on every scene change, from the bridge or from its own menu, once the old
+        // scene's assets are destroyed: holds on those characters no longer reach any model.
+        public override void OnSceneUnloaded(Scene scene)
+        {
+            base.OnSceneUnloaded(scene);
+            ForgetCharacterState();
+        }
+
         // Pose state is keyed by character id and kept, so returning to a scene can still clear its pose.
         void ForgetCharacterState()
         {
@@ -309,7 +328,7 @@ namespace StudioRaming.WarudoAgentBridge
                 c.RemoveOverrideBlendShapeEntryProvider(held);
                 blendShapeOverrides.Remove(c.Id);
             }
-            PutBack(removed.Where(entry => !held.Entries.ContainsKey(entry.Key)));
+            PutBack(c, removed.Where(entry => !held.Entries.ContainsKey(entry.Key)));
             return new { character = c.Name, overrides = held.Entries.Values.Select(e => new { mesh = e.Mesh ?? "*", name = e.Shape, value = e.Value }).ToArray(), persisted = false };
         }
 
