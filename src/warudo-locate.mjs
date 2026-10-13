@@ -13,17 +13,33 @@ export function parseLibraryFolders(text) {
   return paths;
 }
 
+const STEAM_KEYS = [['HKCU\\Software\\Valve\\Steam', 'SteamPath'], ['HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath'], ['HKLM\\SOFTWARE\\Valve\\Steam', 'InstallPath']];
+
+// Registry strings as stored, '' for an absent value. reg.exe prints piped output in the console code page, so a
+// Steam folder with Korean or Japanese characters came back garbled and was never found; PowerShell is asked
+// for UTF-8 instead. Without PowerShell, reg.exe still gets ASCII paths right.
+export function readRegistryStrings(pairs) {
+  const reads = pairs.map(([key, value]) => `[string](Get-ItemProperty -LiteralPath 'Registry::${key}' -Name '${value}' -ErrorAction SilentlyContinue).'${value}'`);
+  try {
+    const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${reads.join('; ')}`],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 20_000 });
+    const lines = output.replace(/^﻿/, '').split(/\r?\n/);
+    return pairs.map((pair, index) => (lines[index] || '').trim());
+  } catch {
+    return pairs.map(([key, value]) => {
+      try {
+        const match = execFileSync('reg', ['query', key, '/v', value], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/REG_SZ\s+(.+)\s*$/m);
+        return match ? match[1].trim() : '';
+      } catch {
+        return ''; // key absent
+      }
+    });
+  }
+}
+
 function registrySteamPaths() {
   if (process.platform !== 'win32') return [];
-  const found = [];
-  for (const [key, value] of [['HKCU\\Software\\Valve\\Steam', 'SteamPath'], ['HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath'], ['HKLM\\SOFTWARE\\Valve\\Steam', 'InstallPath']]) {
-    try {
-      const output = execFileSync('reg', ['query', key, '/v', value], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-      const match = output.match(/REG_SZ\s+(.+)\s*$/m);
-      if (match) found.push(path.normalize(match[1].trim()));
-    } catch { /* key absent */ }
-  }
-  return found;
+  return readRegistryStrings(STEAM_KEYS).filter(Boolean).map((value) => path.normalize(value));
 }
 
 export function steamLibraries({ steamRoots } = {}) {

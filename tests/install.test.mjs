@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseLibraryFolders, findWarudo, warudoLayout } from '../src/warudo-locate.mjs';
+import { parseLibraryFolders, findWarudo, warudoLayout, readRegistryStrings } from '../src/warudo-locate.mjs';
+import { bridgeHome } from '../src/paths.mjs';
 import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer } from '../src/clients.mjs';
 import { installRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
@@ -20,6 +21,25 @@ function fakeWarudo(base) {
 test('Steam library folders are parsed, including escaped Windows paths', () => {
   const vdf = '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"D:\\\\SteamLibrary"\n\t\t"apps" { "2079120" "1" }\n\t}\n}';
   assert.deepEqual(parseLibraryFolders(vdf), ['C:\\Program Files (x86)\\Steam', 'D:\\SteamLibrary']);
+});
+
+// Read-only: the long date format is set on every Windows install and holds local script on localized ones
+// (Korean "yyyy'년' M'월' d'일' dddd"), which reg.exe's piped output turned into U+FFFD when read as UTF-8.
+test('registry strings come back as stored, one per requested value', { skip: process.platform !== 'win32' && 'Windows registry' }, () => {
+  const [missing, longDate] = readRegistryStrings([['HKCU\\Software\\StudioRaming\\NoSuchKeyForTests', 'Nope'], ['HKCU\\Control Panel\\International', 'sLongDate']]);
+  assert.equal(missing, '');
+  assert.ok(longDate.length > 0 && !longDate.includes('\uFFFD'), `garbled: ${JSON.stringify(longDate)}`);
+});
+
+test('a blank WARUDO_AGENT_BRIDGE_HOME means the default home, as the runtime reads it', () => {
+  const saved = process.env.WARUDO_AGENT_BRIDGE_HOME;
+  try {
+    process.env.WARUDO_AGENT_BRIDGE_HOME = '  ';
+    assert.equal(bridgeHome(), path.join(os.homedir(), '.warudo-agent-bridge'));
+  } finally {
+    if (saved === undefined) delete process.env.WARUDO_AGENT_BRIDGE_HOME;
+    else process.env.WARUDO_AGENT_BRIDGE_HOME = saved;
+  }
 });
 
 test('WARUDO is found in a secondary Steam library and from any of its folders', () => {
