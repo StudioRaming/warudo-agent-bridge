@@ -16,7 +16,8 @@ function cli(args, input) {
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.on('error', reject);
-    child.on('exit', (code) => resolve({ code, output: stdout ? JSON.parse(stdout) : null }));
+    // 'close', not 'exit': stdout can still hold data when 'exit' fires.
+    child.on('close', (code) => resolve({ code, output: stdout ? JSON.parse(stdout) : null }));
     child.stdin.end(input);
   });
 }
