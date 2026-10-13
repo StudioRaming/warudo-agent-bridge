@@ -290,7 +290,7 @@ namespace StudioRaming.WarudoAgentBridge
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 { Debug.LogWarning("[WARUDO Agent Bridge] Command log rotation failed, will retry: " + e.Message); }
             }
-            File.AppendAllText(log, line);
+            File.AppendAllText(log, line, Utf8);
         }
 
         async UniTask<object> Dispatch(string op, JObject p, string owner)
@@ -416,7 +416,7 @@ namespace StudioRaming.WarudoAgentBridge
         void ReceiveLog(string message, string trace, LogType kind)
         {
             message = Redact(message);
-            if (message.Length > 4096) message = message.Substring(0, 4096);
+            message = Clip(message, 4096);
             lock (logLock)
             {
                 logs.Enqueue(JObject.FromObject(new { sequence = ++logSequence, utc = DateTime.UtcNow.ToString("o"), level = kind.ToString(), message }));
@@ -444,12 +444,24 @@ namespace StudioRaming.WarudoAgentBridge
             return ParseJson(text) as JObject ?? throw new FormatException("Expected a JSON object.");
         }
 
+        // UTF-8 without a BOM that writes U+FFFD for a lone UTF-16 surrogate (a request can carry one as an escape).
+        // File.WriteAllText's default throws EncoderFallbackException there, an ArgumentException that skipped the
+        // IOException handlers, so the response, the heartbeat or a snapshot was never written.
+        static readonly System.Text.UTF8Encoding Utf8 = new System.Text.UTF8Encoding(false, false);
+
+        // Shortens text without cutting a surrogate pair (emoji, rare CJK) in half.
+        static string Clip(string text, int max)
+        {
+            if (text == null || text.Length <= max) return text;
+            return text.Substring(0, char.IsHighSurrogate(text[max - 1]) ? max - 1 : max);
+        }
+
         static void AtomicWrite(string path, string value)
         {
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temporary, value);
             try
             {
+                File.WriteAllText(temporary, value, Utf8);
                 if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
             }
             finally
