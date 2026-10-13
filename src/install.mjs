@@ -42,10 +42,11 @@ const inside = (parent, child) => {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };
 
-function copyTree(from, to) {
+// movedFrom: where the tree was before a rename, so links that still name that place map into the copy too.
+function copyTree(from, to, movedFrom = from) {
   // fs.cpSync refused this too (ERR_FS_CP_EINVAL); copying a folder into itself would never end.
   if (inside(from, to)) throw new Error(`Cannot copy ${from} into itself (${to}).`);
-  copyEntry(from, to, { from, to });
+  copyEntry(from, to, { from: [from, movedFrom], to });
 }
 
 function copyEntry(from, to, roots) {
@@ -67,7 +68,8 @@ function copyEntry(from, to, roots) {
 // file's contents are copied instead, so the backup is not lost.
 function copyLink(from, to, roots) {
   let target = path.resolve(path.dirname(from), fs.readlinkSync(from));
-  if (inside(roots.from, target)) target = path.join(roots.to, path.relative(roots.from, target));
+  const root = roots.from.find((candidate) => inside(candidate, target));
+  if (root) target = path.join(roots.to, path.relative(root, target));
   let isFile = false;
   try { isFile = !fs.statSync(from).isDirectory(); } catch { /* broken link */ }
   if (!isFile) return fs.symlinkSync(target, to, 'junction');
@@ -101,11 +103,11 @@ function removeTree(target) {
   }
 }
 
-function moveToBackup(target, backupRoot, label) {
+function moveToBackup(target, backupRoot, label, movedFrom = target) {
   if (!fs.existsSync(target)) return null;
   const destination = path.join(backupRoot, label);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  copyTree(target, destination);
+  copyTree(target, destination, movedFrom);
   removeTree(target);
   return destination;
 }
@@ -127,7 +129,7 @@ function moveOutOfPlayground(folder, layout, backupRoot, label) {
     // A locked file blocks the rename; fall back to per-file removal (costs extra reloads, still correct).
     return { backup: moveToBackup(folder, backupRoot, label), fallback: error.code };
   }
-  const backup = moveToBackup(parked, backupRoot, label);
+  const backup = moveToBackup(parked, backupRoot, label, folder);
   return { backup };
 }
 

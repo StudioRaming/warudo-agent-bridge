@@ -11,7 +11,7 @@ const INSTALL_URL = new URL('../src/install.mjs', import.meta.url).href;
 
 // Backups copy links as links, as fs.cpSync did: a broken one must not stop an uninstall halfway, and a link to a
 // folder outside must neither be copied through nor emptied. Junctions need no admin rights on Windows.
-test('uninstall backs up broken and live folder links as links and leaves their targets alone', async () => {
+test('uninstall backs up folder links as links, maps one into its own folder into the backup and leaves targets alone', async () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-copy-'));
   try {
     const root = path.join(base, 'steamapps', 'common', 'Warudo');
@@ -26,12 +26,15 @@ test('uninstall backs up broken and live folder links as links and leaves their 
     fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep');
     fs.symlinkSync(missing, path.join(runtime, 'broken'), 'junction');
     fs.symlinkSync(outside, path.join(runtime, 'live'), 'junction');
+    // A junction to the folder's own data names the folder's place before it is renamed to staging.
+    fs.mkdirSync(path.join(runtime, 'data'));
+    fs.symlinkSync(path.join(runtime, 'data'), path.join(runtime, 'inner'), 'junction');
 
     const backup = removeRuntime(layout, path.join(base, 'backups'));
 
     assert.equal(fs.existsSync(runtime), false);
     assert.ok(fs.existsSync(path.join(backup, 'AgentBridgePlugin.cs')));
-    for (const [name, target] of [['broken', missing], ['live', outside]]) {
+    for (const [name, target] of [['broken', missing], ['live', outside], ['inner', path.join(backup, 'data')]]) {
       assert.ok(fs.lstatSync(path.join(backup, name)).isSymbolicLink(), `${name} was not kept as a link`);
       assert.equal(path.resolve(fs.readlinkSync(path.join(backup, name))).toLowerCase(), target.toLowerCase());
     }
