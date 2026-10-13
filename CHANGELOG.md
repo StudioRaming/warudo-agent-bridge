@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Runtime: `warudo_maintenance_cleanup` (dry run included) no longer freezes WARUDO while it scans every saved scene for pose previews still in use; the scan and deletes run on a background thread like the scheduled cleanup (400 MB of scenes took 1.3-1.6 s on the main thread).
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.

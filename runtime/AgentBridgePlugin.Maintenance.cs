@@ -33,10 +33,13 @@ namespace StudioRaming.WarudoAgentBridge
             });
         }
 
-        object RunMaintenance(bool dryRun)
+        // Clean reads every saved scene in full (400 MB over 311 scenes measured on a working PC, 1.3-1.6 s) and deletes
+        // files, so it runs on the thread pool like the scheduled run; only the plan, which reads WARUDO state, is built here.
+        async Cysharp.Threading.Tasks.UniTask<object> RunMaintenance(bool dryRun)
         {
             RefreshConfig();
-            return Clean(NewCleanupPlan(dryRun));
+            CleanupPlan plan = NewCleanupPlan(dryRun);
+            return await Cysharp.Threading.Tasks.UniTask.RunOnThreadPool(() => Clean(plan));
         }
 
         CleanupPlan NewCleanupPlan(bool dryRun)
