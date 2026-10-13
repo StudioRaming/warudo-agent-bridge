@@ -16,7 +16,7 @@ for (const [name, operation] of [['install', install], ['uninstall', uninstall]]
       const stop = () => { touched++; throw expected; };
       for (const method of ['existsSync', 'readFileSync', 'readdirSync', 'mkdirSync',
         'cpSync', 'rmSync', 'renameSync', 'writeFileSync', 'copyFileSync',
-        'statSync', 'lstatSync', 'unlinkSync', 'rmdirSync', 'chmodSync']) {
+        'statSync', 'lstatSync', 'unlinkSync', 'rmdirSync', 'chmodSync', 'readlinkSync', 'symlinkSync']) {
         t.mock.method(fs, method, stop);
       }
       for (const method of ['spawnSync', 'execFileSync']) {
@@ -50,7 +50,7 @@ for (const [name, operation] of [['install', install], ['uninstall', uninstall]]
       };
       for (const method of ['existsSync', 'readFileSync', 'readdirSync', 'mkdirSync',
         'cpSync', 'rmSync', 'renameSync', 'writeFileSync', 'copyFileSync',
-        'statSync', 'lstatSync', 'unlinkSync', 'rmdirSync', 'chmodSync']) {
+        'statSync', 'lstatSync', 'unlinkSync', 'rmdirSync', 'chmodSync', 'readlinkSync', 'symlinkSync']) {
         t.mock.method(fs, method, forbid('fs.' + method));
       }
       for (const method of ['spawnSync', 'execFileSync']) {

@@ -21,11 +21,20 @@ test('install, reinstall and uninstall --purge work in a home and WARUDO folder 
     fs.mkdirSync(path.join(warudo, 'Warudo_Data', 'Managed'), { recursive: true });
     const emptyPath = path.join(base, 'empty-path');
     fs.mkdirSync(emptyPath);
+    // Links take the link branch of the copy and removal: a broken junction in the runtime folder before the
+    // reinstall gets backed up, and a junction in the home to a folder outside it must survive --purge.
+    const runtime = path.join(warudo, 'Warudo_Data', 'StreamingAssets', 'Playground', PLAYGROUND_FOLDER);
+    const outside = path.join(base, '바깥 폴더');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, '남김.txt'), 'keep');
     const steps = [
       `const { install, uninstall } = await import(${JSON.stringify(INSTALL_URL)});`,
+      "const { default: fs } = await import('node:fs');",
       `const options = { home: ${JSON.stringify(home)}, warudo: ${JSON.stringify(warudo)}, clients: 'none' };`,
       "const first = install(options); console.log('install', first.app.copied, first.runtime.status);",
+      `fs.symlinkSync(${JSON.stringify(path.join(base, '없는 폴더'))}, ${JSON.stringify(path.join(runtime, '끊긴 링크'))}, 'junction');`,
       "const second = install(options); console.log('reinstall', second.app.copied, second.runtime.status);",
+      `fs.symlinkSync(${JSON.stringify(outside)}, ${JSON.stringify(path.join(home, '바깥 링크'))}, 'junction');`,
       "const removed = uninstall({ ...options, purge: true }); console.log('uninstall', removed.purged);",
     ].join('\n');
     const run = spawnSync(process.execPath, ['--input-type=module', '-e', steps], {
@@ -33,12 +42,16 @@ test('install, reinstall and uninstall --purge work in a home and WARUDO folder 
     });
     assert.equal(run.status, 0, `child exited 0x${(run.status >>> 0).toString(16)}\n${run.stdout}${run.stderr}`);
     assert.match(run.stdout, /^install true installed$/m);
-    assert.match(run.stdout, /^reinstall true /m);
+    assert.match(run.stdout, /^reinstall true installed$/m);
     assert.match(run.stdout, /^uninstall true$/m);
     // The reinstall backed up the first app copy; --purge kept only the backups.
     assert.deepEqual(fs.readdirSync(home), ['backups']);
     const backups = fs.readdirSync(path.join(home, 'backups'));
     assert.ok(backups.some((name) => fs.existsSync(path.join(home, 'backups', name, 'app', 'package.json'))), backups.join(', '));
+    assert.ok(backups.some((name) => {
+      try { return fs.lstatSync(path.join(home, 'backups', name, 'playground', PLAYGROUND_FOLDER, '끊긴 링크')).isSymbolicLink(); } catch { return false; }
+    }), backups.join(', '));
+    assert.deepEqual(fs.readdirSync(outside), ['남김.txt']);
     assert.equal(fs.existsSync(path.join(warudo, 'Warudo_Data', 'StreamingAssets', 'Playground', PLAYGROUND_FOLDER, RUNTIME_FILE)), false);
   } finally {
     await fs.promises.rm(base, { recursive: true, force: true });

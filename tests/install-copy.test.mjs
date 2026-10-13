@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { removeRuntime, PACKAGE_ROOT, PLAYGROUND_FOLDER } from '../src/install.mjs';
+import { warudoLayout } from '../src/warudo-locate.mjs';
+
+const INSTALL_URL = new URL('../src/install.mjs', import.meta.url).href;
+
+// Backups copy links as links, as fs.cpSync did: a broken one must not stop an uninstall halfway, and a link to a
+// folder outside must neither be copied through nor emptied. Junctions need no admin rights on Windows.
+test('uninstall backs up broken and live folder links as links and leaves their targets alone', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-copy-'));
+  try {
+    const root = path.join(base, 'steamapps', 'common', 'Warudo');
+    fs.mkdirSync(path.join(root, 'Warudo_Data', 'StreamingAssets', 'Playground', PLAYGROUND_FOLDER), { recursive: true });
+    fs.mkdirSync(path.join(root, 'Warudo_Data', 'Managed'), { recursive: true });
+    const layout = warudoLayout(root);
+    const runtime = path.join(layout.playground, PLAYGROUND_FOLDER);
+    fs.writeFileSync(path.join(runtime, 'AgentBridgePlugin.cs'), '// runtime');
+    const missing = path.join(base, 'missing');
+    const outside = path.join(base, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'keep.txt'), 'keep');
+    fs.symlinkSync(missing, path.join(runtime, 'broken'), 'junction');
+    fs.symlinkSync(outside, path.join(runtime, 'live'), 'junction');
+
+    const backup = removeRuntime(layout, path.join(base, 'backups'));
+
+    assert.equal(fs.existsSync(runtime), false);
+    assert.ok(fs.existsSync(path.join(backup, 'AgentBridgePlugin.cs')));
+    for (const [name, target] of [['broken', missing], ['live', outside]]) {
+      assert.ok(fs.lstatSync(path.join(backup, name)).isSymbolicLink(), `${name} was not kept as a link`);
+      assert.equal(path.resolve(fs.readlinkSync(path.join(backup, name))).toLowerCase(), target.toLowerCase());
+    }
+    assert.deepEqual(fs.readdirSync(outside), ['keep.txt']);
+  } finally {
+    await fs.promises.rm(base, { recursive: true, force: true });
+  }
+});
+
+// A home inside a folder install copies from (install --home .\src\home) would copy that folder into itself without
+// end. Runs in a child with an empty PATH and a timeout, so a regression can neither reach a real claude CLI nor hang.
+test('install refuses a home inside a folder it copies from, before any file changes', async () => {
+  const home = path.join(PACKAGE_ROOT, 'src', `.wab-test-home-${process.pid}`);
+  const emptyPath = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-copy-path-'));
+  try {
+    const steps = [
+      `const { install } = await import(${JSON.stringify(INSTALL_URL)});`,
+      `try { install({ home: ${JSON.stringify(home)}, clients: 'none', skipRuntime: true }); console.log('installed'); } catch (error) { console.log('refused', error.message); }`,
+    ].join('\n');
+    const run = spawnSync(process.execPath, ['--input-type=module', '-e', steps], {
+      cwd: emptyPath, encoding: 'utf8', timeout: 60_000, env: { ...process.env, PATH: emptyPath, WARUDO_PATH: '' },
+    });
+    assert.equal(run.status, 0, `child exited 0x${(run.status >>> 0).toString(16)}\n${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /^refused .*inside .*src/m);
+    assert.equal(fs.existsSync(home), false);
+  } finally {
+    await fs.promises.rm(home, { recursive: true, force: true });
+    await fs.promises.rm(emptyPath, { recursive: true, force: true });
+  }
+});

@@ -37,11 +37,41 @@ export function runtimeVersionOf(dir) {
 // Not fs.cpSync or fs.rmSync: on Windows they end the process with no message when the path holds CJK letters
 // (Node 22.21 cpSync 0xC0000005, Node 24.11 both 0xC0000409; fine in 24.19), and the home sits in the user's
 // profile, whose name is often Korean or Japanese. The calls below handle such paths on every Node we support.
+const inside = (parent, child) => {
+  const relative = path.relative(parent, child);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+};
+
 function copyTree(from, to) {
-  if (fs.statSync(from).isDirectory()) {
+  // fs.cpSync refused this too (ERR_FS_CP_EINVAL); copying a folder into itself would never end.
+  if (inside(from, to)) throw new Error(`Cannot copy ${from} into itself (${to}).`);
+  copyEntry(from, to);
+}
+
+function copyEntry(from, to) {
+  const stat = fs.lstatSync(from);
+  if (stat.isSymbolicLink()) {
+    copyLink(from, to);
+  } else if (stat.isDirectory()) {
     fs.mkdirSync(to, { recursive: true });
-    for (const name of fs.readdirSync(from)) copyTree(path.join(from, name), path.join(to, name));
+    for (const name of fs.readdirSync(from)) copyEntry(path.join(from, name), path.join(to, name));
   } else {
+    fs.copyFileSync(from, to);
+  }
+}
+
+// Like fs.cpSync, a link is copied as a link to the same place and never followed, so a broken one copies too.
+// A link to a folder, or a broken one (on Windows most likely a junction), becomes a junction: it needs no admin
+// rights. A file link needs them; without them the file's contents are copied instead, so the backup is not lost.
+function copyLink(from, to) {
+  const target = path.resolve(path.dirname(from), fs.readlinkSync(from));
+  let isFile = false;
+  try { isFile = !fs.statSync(from).isDirectory(); } catch { /* broken link */ }
+  if (!isFile) return fs.symlinkSync(target, to, 'junction');
+  try {
+    fs.symlinkSync(target, to, 'file');
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error;
     fs.copyFileSync(from, to);
   }
 }
@@ -234,6 +264,9 @@ export function install(options = {}) {
   // Reject invalid client selections before touching installed files or discovering clients.
   resolveClients(options.clients, {});
   const home = bridgeHome(options.home);
+  // An app folder inside a folder it copies from would copy into itself; refuse before any file changes.
+  const source = !samePath(appDir(home), PACKAGE_ROOT) && APP_ENTRIES.map((entry) => path.join(PACKAGE_ROOT, entry)).find((from) => inside(from, appDir(home)));
+  if (source) throw new Error(`The bridge home ${home} is inside ${source}, which install copies from. Choose a home outside it.`);
   const backupRoot = path.join(backupsDir(home), `${timestamp()}-install`);
   fs.mkdirSync(runtimeDir(home), { recursive: true });
   const report = { version: VERSION, home, backups: backupRoot };
