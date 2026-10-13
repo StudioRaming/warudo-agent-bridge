@@ -197,3 +197,39 @@ test('the stdio entry point speaks JSON-RPC lines', async () => {
     await runtime.stop();
   }
 });
+
+test('a server that took the lease gives it back when its client closes stdin', async () => {
+  let lease = null;
+  const runtime = await startFakeRuntime({
+    handler: (op, params, owner) => {
+      if (op === 'lease.acquire') { lease = owner; return { leaseOwner: lease }; }
+      if (op === 'lease.release') { if (lease === owner) lease = null; return { leaseOwner: lease }; }
+      if (op === 'camera.zoom') {
+        if (lease !== owner) throw new Error('LEASE_REQUIRED: acquire the write lease first.');
+        return { after: params.fieldOfView };
+      }
+      return {};
+    },
+  });
+  const bin = fileURLToPath(new URL('../bin/warudo-agent-bridge.mjs', import.meta.url));
+  const child = spawn(process.execPath, [bin, 'mcp', '--home', runtime.home], { stdio: ['pipe', 'pipe', 'inherit'] });
+  try {
+    let output = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'warudo_camera_zoom', arguments: { fieldOfView: 35 } } })}\n`);
+    const deadline = Date.now() + 5000;
+    while (!output.includes('\n') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(JSON.parse(output.split('\n')[0]).result.isError, false);
+    assert.notEqual(lease, null);
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.stdin.end();
+    assert.equal(await exited, 0);
+    // Before the fix the lease stayed with the closed server until it expired, so a restarted server got LEASE_BUSY.
+    assert.deepEqual(runtime.seen.map((r) => r.operation), ['camera.zoom', 'lease.acquire', 'camera.zoom', 'lease.release']);
+    assert.equal(lease, null);
+  } finally {
+    child.kill();
+    await runtime.stop();
+  }
+});

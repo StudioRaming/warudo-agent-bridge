@@ -25,6 +25,7 @@ const textContent = (value) => ({ type: 'text', text: typeof value === 'string' 
 const isCapture = (name) => name === 'warudo_camera_capture' || name === 'warudo_screen_capture' || name === 'warudo_analysis_capture';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const IDEMPOTENT_KINDS = new Set(['read', 'set', 'lease']);
+const CLOSE_RELEASE_MS = 3_000;
 // 2026-07-28 list results must carry ttlMs (int >= 0) and cacheScope ("public" | "private"); Claude Code rejects them otherwise.
 // Values equal the SDK defaults: no caching, private scope. The tool list is fixed per process (listChanged: false).
 const LIST_CACHE_FIELDS = { ttlMs: 0, cacheScope: 'private' };
@@ -40,13 +41,25 @@ function errorPayload(error) {
 export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, autoLease = true } = {}) {
   const transportOptions = { home, owner, timeoutMs };
   let legacyVersion = null;
+  // The lease belongs to this process's owner id, which a restarted server never reuses, so a lease left
+  // behind blocks the next server or agent until it expires (up to 600 s). close() gives it back.
+  let leaseTaken = false;
 
   // idempotent: reads and absolute-value writes may be retried once if a reload interrupts them.
   async function operation(name, args, idempotent = false) {
     const response = await request(name, args, { ...transportOptions, idempotent });
     const failed = responseError(response);
     if (failed) throw failed;
+    if (name === 'lease.acquire') leaseTaken = true;
+    else if (name === 'lease.release') leaseTaken = false;
     return response.data;
+  }
+
+  // Best effort and bounded: a closed WARUDO must not keep the client waiting on shutdown.
+  async function close() {
+    if (!leaseTaken) return;
+    const release = request('lease.release', {}, { ...transportOptions, timeoutMs: 1_000, reconnectMs: 500 }).catch(() => {});
+    await Promise.race([release, sleep(CLOSE_RELEASE_MS)]);
   }
 
   // The runtime checks the lease before it runs anything, so a LEASE_REQUIRED
@@ -150,7 +163,7 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
     }
   }
 
-  return { handle, listTools };
+  return { handle, listTools, close };
 }
 
 function rpcError(id, code, message, data) {
@@ -193,6 +206,7 @@ export function runStdioServer(options = {}) {
   });
   lines.on('close', async () => {
     await Promise.allSettled([...pending]);
+    await server.close();
     if (!options.keepAlive) process.exit(0);
   });
   return server;

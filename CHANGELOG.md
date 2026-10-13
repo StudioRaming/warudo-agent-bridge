@@ -6,6 +6,9 @@
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
+- `warudo-agent.cmd` and `warudo-agent-mcp.cmd` start when the bridge home or Node path contains non-ASCII characters, such as a Korean or Japanese Windows user name: cmd.exe read the UTF-8 path in the OEM code page.
+- A response that cannot be read or parsed after WARUDO picked up the request is reported as `UNKNOWN` (read state back), not as an ordinary error.
+- The MCP server gives back a write lease it took when its client closes stdin, so a restarted server or another agent no longer waits for it to expire.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
 
 ## 0.2.0 - 2026-09-28

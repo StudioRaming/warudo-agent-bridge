@@ -165,6 +165,21 @@ test('a claimed request without an answer is UNKNOWN, never NOT_EXECUTED', async
   }
 });
 
+test('an unreadable answer to a submitted request is UNKNOWN, not an ordinary error', async () => {
+  const runtime = await startFakeRuntime({ respond: false });
+  try {
+    const pending = request('camera.zoom', { fieldOfView: 40 }, { home: runtime.home, owner: 'tester', timeoutMs: 3000 });
+    const deadline = Date.now() + 2000;
+    while (!runtime.seen.length && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    // The runtime claimed it (so it may have run), then the response came back torn.
+    await fs.writeFile(path.join(runtime.root, 'responses', `${runtime.seen[0].requestId}.json`), '{"requestId":');
+    // Before the fix this was a plain RESPONSE_MALFORMED error with no "may have run" warning.
+    await assert.rejects(pending, (e) => e instanceof BridgeUnknownError && e.details.cause === 'RESPONSE_MALFORMED');
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('protocol 1 cannot prove non-execution, so a timeout stays UNKNOWN', async () => {
   const runtime = await startFakeRuntime({ protocol: 1, claim: false });
   try {

@@ -228,12 +228,16 @@ async function requestOnce(operation, params = {}, options = {}) {
   const started = Date.now();
   const deadline = started + timeoutMs;
   let nextWatch = started + WATCH_INTERVAL_MS;
-  const unknown = (reason) => new BridgeUnknownError(`${reason} The request may or may not have run; do not retry a mutation automatically. Read state back first.`, {
-    requestId, requestPath, responsePath, sessionId: state.sessionId,
+  const unknown = (reason, extra = {}) => new BridgeUnknownError(`${reason} The request may or may not have run; do not retry a mutation automatically. Read state back first.`, {
+    requestId, requestPath, responsePath, sessionId: state.sessionId, ...extra,
+  });
+  // Once the request is submitted, a response that cannot be read or parsed says nothing about whether it ran.
+  const readSubmitted = () => readResponse(responsePath, requestId).catch((error) => {
+    throw error instanceof BridgeError ? unknown(error.message, { cause: error.code }) : error;
   });
 
   while (Date.now() < deadline) {
-    const response = await readResponse(responsePath, requestId);
+    const response = await readSubmitted();
     if (response) return response;
     if (Date.now() >= nextWatch) {
       nextWatch = Date.now() + WATCH_INTERVAL_MS;
@@ -246,7 +250,7 @@ async function requestOnce(operation, params = {}, options = {}) {
         if (protocol >= 2 && await withdraw(requestPath)) {
           throw new BridgeError('NOT_EXECUTED', 'WARUDO stopped or reloaded the bridge before picking up this request. It never ran and is safe to send again after warudo_status succeeds.', { requestId });
         }
-        const late = await readResponse(responsePath, requestId);
+        const late = await readSubmitted();
         if (late) return late;
         throw unknown('WARUDO stopped or reloaded the bridge while this request was pending.');
       }
@@ -256,7 +260,7 @@ async function requestOnce(operation, params = {}, options = {}) {
   if (protocol >= 2 && await withdraw(requestPath)) {
     throw new BridgeError('NOT_EXECUTED', `WARUDO did not pick up the request within ${timeoutMs} ms (it may be busy with a long operation). The request was withdrawn and never ran; it is safe to send again.`, { requestId });
   }
-  const late = await readResponse(responsePath, requestId);
+  const late = await readSubmitted();
   if (late) return late;
   throw unknown(`WARUDO did not answer within ${timeoutMs} ms.`);
 }
