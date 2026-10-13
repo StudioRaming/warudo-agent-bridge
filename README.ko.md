@@ -436,12 +436,12 @@ npx @studioraming/warudo-agent-bridge tools
 
 설치 후에는 `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd`가 같은 명령줄의 바로가기입니다.
 
-WARUDO를 바꾸는 호출에는 쓰기 lease가 필요합니다. 먼저 받고, 끝나면 돌려주세요(`zoom.json` 내용은 `{"fieldOfView": 30}`).
+WARUDO를 바꾸는 호출에는 쓰기 lease가 필요합니다. 먼저 받고, 끝나면 돌려주세요. 세 명령 모두 직접 정한 같은 owner 이름을 붙이면 두 터미널이 lease를 나눠 쓰는 일이 없습니다(`zoom.json` 내용은 `{"fieldOfView": 30}`).
 
 ```bash
-npx @studioraming/warudo-agent-bridge lease acquire 60
-npx @studioraming/warudo-agent-bridge call camera.zoom --params-file zoom.json
-npx @studioraming/warudo-agent-bridge lease release
+npx @studioraming/warudo-agent-bridge lease acquire 60 --owner my-task
+npx @studioraming/warudo-agent-bridge call camera.zoom --params-file zoom.json --owner my-task
+npx @studioraming/warudo-agent-bridge lease release --owner my-task
 ```
 
 ### 제거

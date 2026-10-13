@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import process from 'node:process';
-import { request, responseError, BridgeUnknownError } from './transport.mjs';
+import { request, responseError, defaultOwner, BridgeUnknownError } from './transport.mjs';
 import { TOOLS } from './tools.mjs';
 import { runStdioServer } from './mcp-server.mjs';
 import { install, uninstall, doctor } from './install.mjs';
@@ -15,9 +15,9 @@ Usage:
   warudo-agent-bridge mcp [--owner ID] [--timeout-ms MS] [--no-auto-lease]
   warudo-agent-bridge status
   warudo-agent-bridge call OPERATION [JSON] [--params-file PATH | --params-stdin] [--request-id UUID]
-  warudo-agent-bridge lease acquire [SECONDS] | lease release
-      Writes need the lease: acquire it, make the calls, release it. CLI calls share the owner "cli"
-      unless --owner or WARUDO_AGENT_BRIDGE_OWNER names another.
+  warudo-agent-bridge lease acquire [SECONDS] --owner NAME | lease release --owner NAME
+      Writes need the lease: acquire it, make the calls, release it, all with the same --owner NAME
+      (or WARUDO_AGENT_BRIDGE_OWNER). Give each task its own name so two terminals never share a lease.
   warudo-agent-bridge tools
   warudo-agent-bridge version
 
@@ -68,18 +68,23 @@ async function readStdin() {
   return value;
 }
 
-// Every CLI call is its own process, so the default owner is fixed: `lease acquire`, the writes after it
-// and `lease release` must name the same owner, or the writes get LEASE_REQUIRED and the release LEASE_BUSY.
-const CLI_OWNER = 'cli';
+// Every CLI call is its own process, so `lease acquire`, the writes after it and `lease release` only share a
+// lease through an owner the caller names (--owner or WARUDO_AGENT_BRIDGE_OWNER). A fixed default would let two
+// terminals shorten or release each other's lease, so the lease commands need a named owner, and a call without
+// one gets a per-process owner that never matches a lease.
+const namedOwner = (options) => options.owner || process.env.WARUDO_AGENT_BRIDGE_OWNER || null;
+const OWNER_HINT = 'Name the owner with --owner NAME (or WARUDO_AGENT_BRIDGE_OWNER) and pass the same one to lease acquire, the calls that change WARUDO, and lease release.';
 
 async function callOperation(operation, params, options) {
-  const owner = options.owner || process.env.WARUDO_AGENT_BRIDGE_OWNER || CLI_OWNER;
+  const owner = namedOwner(options) || defaultOwner('cli');
   try {
     const tool = TOOLS.find((entry) => entry.operation === operation && !entry.local);
     const idempotent = operation === 'status' || operation === 'lease.status' || (tool !== undefined && ['read', 'set', 'lease'].includes(tool.kind));
     const response = await request(operation, params, { home: options.home, owner, requestId: options.requestId, timeoutMs: options.timeoutMs && Number(options.timeoutMs), idempotent });
     print(response);
-    return responseError(response) ? 1 : 0;
+    const error = responseError(response);
+    if (error && error.code === 'LEASE_REQUIRED' && !namedOwner(options)) process.stderr.write(`${OWNER_HINT}\n`);
+    return error ? 1 : 0;
   } catch (error) {
     print({ ok: false, error: { code: error instanceof BridgeUnknownError ? 'UNKNOWN' : (error.code || 'BRIDGE_ERROR'), message: error.message, details: error.details || {} } });
     return error instanceof BridgeUnknownError ? 3 : 2;
@@ -157,9 +162,13 @@ export async function main(argv = process.argv.slice(2)) {
     case 'status':
       return callOperation('status', {}, options);
     case 'lease': {
+      if (positional[1] !== 'acquire' && positional[1] !== 'release') break;
+      if (!namedOwner(options)) {
+        print({ ok: false, error: { code: 'OWNER_REQUIRED', message: OWNER_HINT } });
+        return 2;
+      }
       if (positional[1] === 'acquire') return callOperation('lease.acquire', positional[2] !== undefined ? { seconds: Number(positional[2]) } : {}, options);
-      if (positional[1] === 'release') return callOperation('lease.release', {}, options);
-      break;
+      return callOperation('lease.release', {}, options);
     }
     case 'call': {
       const operation = positional[1];
