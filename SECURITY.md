@@ -20,7 +20,8 @@ Only the latest release gets fixes.
   needs `allowOverwrite` and keeps the old file, and opening a scene, restoring a snapshot or deleting
   an asset saves a recovery snapshot first.
 - **No arbitrary code.** Unity component methods can be called only when you list them in
-  `config.json` under `componentCall.allow` (empty by default). Asset sources must be URIs WARUDO
-  lists or files inside WARUDO's own data folders. Captures are written only to the bridge's evidence
+  `config.json` under `componentCall.allow` (empty by default). Asset sources and character animations
+  must be URIs WARUDO lists or files inside WARUDO's own data folders, and a pose is saved only to a
+  local drive, never a network share. Captures are written only to the bridge's evidence
   folder, and only PNG files from there are read back.
 - **Logs.** Values that look like tokens, passwords or keys are redacted before logs reach the agent.

@@ -372,7 +372,7 @@ Pose tools use Unity humanoid terms, so they fit any humanoid avatar or VRM.
 - Joints stay inside the avatar's range. When an aim asks for more, the reply lists it under `limited` so the agent can ease that aim.
 - The reply comes once the character shows the pose (`shown`), so a capture right after is correct.
 - `warudo_analysis_capture` renders the body without materials or background, colored by body part, from several views at once, and reports hand contacts, how high each body part is above the floor, and where every joint lands in the camera frame. Agents use it to check a pose against a reference image instead of guessing from a shaded screenshot.
-- `warudo_character_pose_save` writes the pose as a Unity humanoid `.anim`, into WARUDO's own animation list or to any folder (for example a Unity project).
+- `warudo_character_pose_save` writes the pose as a Unity humanoid `.anim`, into WARUDO's own animation list or to any folder on a local drive (for example a Unity project).
 - `warudo_character_pose_clear` puts the previous idle animation back.
 
 ### Configuration

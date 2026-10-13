@@ -6,6 +6,8 @@
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
+- `warudo_character_pose_save` with `destination=path` refuses network (UNC), device and alternate-data-stream paths: checking a UNC folder made Windows contact that host with the user's credentials.
+- Animation URIs with the `character-animation://data/` prefix must name an existing file inside WARUDO's CharacterAnimations folder; `..`, drive letters and escaped forms are refused instead of being passed to WARUDO's loader.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
 
 ## 0.2.0 - 2026-09-28

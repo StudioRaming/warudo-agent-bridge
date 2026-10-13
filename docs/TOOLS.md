@@ -457,7 +457,7 @@ Kind: `write` (changes WARUDO). Runtime operation: `character.pose.save`.
 | `name` | string | yes | Clip and file name without extension. |
 | `from` | `applied` \| `live` |  | (default "applied") |
 | `destination` | `warudo` \| `path` |  | (default "warudo") |
-| `path` | string |  | Absolute .anim file path when destination=path. |
+| `path` | string |  | Absolute .anim file path on a local drive letter such as C: when destination=path; network (UNC) and device paths are refused. |
 | `overwrite` | boolean |  | (default false) |
 
 ### warudo_character_ik_get
