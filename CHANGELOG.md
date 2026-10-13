@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Tool descriptions match what the runtime does: `warudo_camera_restore` says to pass `worldPosition`/`worldRotation` from `warudo_camera_get` as `position`/`rotation` (passing the read result as it is failed), `warudo_asset_types` says `warudo_asset_add` takes only `userModifiable` types, and the server instructions treat `INTERRUPTED` like `UNKNOWN`.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
