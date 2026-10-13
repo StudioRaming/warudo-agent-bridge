@@ -142,8 +142,9 @@ namespace StudioRaming.WarudoAgentBridge
                     }
                     else if (string.IsNullOrEmpty(restore) || !AnimationExists(restore))
                     {
-                        restore = null;
-                        note = "The idle animation from before the pose is unknown or gone, so the pose keeps playing until you pick one with warudo_character_animation.";
+                        // The pose clip is still the idle and nothing replaces it, so keep the state:
+                        // cleanup protects its slot files only while the state exists.
+                        return new { character = c.Name, cleared = false, restoredIdle = (string)null, note = "The idle animation from before the pose is unknown or gone, so the pose keeps playing and its clip stays protected. Pick an idle with warudo_character_animation, then call warudo_character_pose_clear again." };
                     }
                     if (restore != null)
                     {

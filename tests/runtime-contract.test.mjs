@@ -42,6 +42,17 @@ test("every saved-scene listing in Maintenance.cs includes subfolders", () => {
   for (const line of lines) assert.match(line, /SearchOption\.AllDirectories/, line.trim());
 });
 
+// While the idle from before the pose is unknown or gone, the pose keeps playing from its slot file. Dropping
+// the pose state there would leave that clip unprotected from cleanup, so this branch must return first.
+test("pose_clear keeps the pose state when the earlier idle is unknown or gone", () => {
+  const branch = pose.indexOf("!AnimationExists(restore)");
+  assert.ok(branch >= 0, "unknown-idle branch not found in Pose.cs");
+  const removal = pose.indexOf("poses.Remove(c.Id)", branch);
+  assert.ok(removal > branch, "poses.Remove after the unknown-idle branch not found in Pose.cs");
+  const body = pose.slice(branch, removal);
+  assert.match(body, /return new \{ character = c\.Name, cleared = false,/);
+});
+
 // Snapshots are taken before scene.open and scene.restore, so a snapshot can still name a preview slot
 // as a character's idle. Its body must protect that slot, or cleanup deletes a file a restore brings back.
 test("the snapshot-body loop protects preview slots as well as character ids", () => {
