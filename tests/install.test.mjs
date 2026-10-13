@@ -23,18 +23,26 @@ test('Steam library folders are parsed, including escaped Windows paths', () => 
 });
 
 test('WARUDO is found in a secondary Steam library and from any of its folders', () => {
+  // WARUDO_PATH wins over the Steam search (the installer tells users to set it), so a developer
+  // machine with it set would test the real install instead of the fake library.
+  const savedWarudoPath = process.env.WARUDO_PATH;
+  delete process.env.WARUDO_PATH;
   const base = temp();
-  const steam = path.join(base, 'Steam');
-  const library = path.join(base, 'Library');
-  fs.mkdirSync(path.join(steam, 'steamapps'), { recursive: true });
-  fs.writeFileSync(path.join(steam, 'steamapps', 'libraryfolders.vdf'), `"libraryfolders" { "1" { "path" "${library.replace(/\\/g, '\\\\')}" } }`);
-  const root = fakeWarudo(library);
-  assert.equal(findWarudo({ steamRoots: [steam] }).root, root);
-  const playground = path.join(root, 'Warudo_Data', 'StreamingAssets', 'Playground');
-  assert.equal(warudoLayout(playground).root, root);
-  assert.equal(warudoLayout(path.dirname(playground)).root, root);
-  assert.equal(warudoLayout(path.join(base, 'nothing')), null);
-  fs.rmSync(base, { recursive: true, force: true });
+  try {
+    const steam = path.join(base, 'Steam');
+    const library = path.join(base, 'Library');
+    fs.mkdirSync(path.join(steam, 'steamapps'), { recursive: true });
+    fs.writeFileSync(path.join(steam, 'steamapps', 'libraryfolders.vdf'), `"libraryfolders" { "1" { "path" "${library.replace(/\\/g, '\\\\')}" } }`);
+    const root = fakeWarudo(library);
+    assert.equal(findWarudo({ steamRoots: [steam] }).root, root);
+    const playground = path.join(root, 'Warudo_Data', 'StreamingAssets', 'Playground');
+    assert.equal(warudoLayout(playground).root, root);
+    assert.equal(warudoLayout(path.dirname(playground)).root, root);
+    assert.equal(warudoLayout(path.join(base, 'nothing')), null);
+  } finally {
+    if (savedWarudoPath !== undefined) process.env.WARUDO_PATH = savedWarudoPath;
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test('Codex registration replaces both 0.1 spellings and leaves other settings byte-identical', () => {
