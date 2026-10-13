@@ -61,13 +61,17 @@ test('uninstall backs up a link to a file in the same folder so it works after t
       t.skip('creating a file link needs admin rights or Developer Mode');
       return;
     }
+    // An absolute one names the folder's place before the rename to staging, so it must not turn into a junction.
+    fs.symlinkSync(path.join(runtime, 'data', 'real.txt'), path.join(runtime, 'absolute.txt'), 'file');
 
     const backup = removeRuntime(warudoLayout(root), path.join(base, 'backups'));
 
     assert.equal(fs.existsSync(runtime), false);
-    assert.equal(path.resolve(path.dirname(path.join(backup, 'notes.txt')), fs.readlinkSync(path.join(backup, 'notes.txt'))).toLowerCase(),
-      path.join(backup, 'data', 'real.txt').toLowerCase());
-    assert.equal(fs.readFileSync(path.join(backup, 'notes.txt'), 'utf8'), 'real');
+    for (const name of ['notes.txt', 'absolute.txt']) {
+      assert.equal(path.resolve(path.dirname(path.join(backup, name)), fs.readlinkSync(path.join(backup, name))).toLowerCase(),
+        path.join(backup, 'data', 'real.txt').toLowerCase());
+      assert.equal(fs.readFileSync(path.join(backup, name), 'utf8'), 'real');
+    }
   } finally {
     await fs.promises.rm(base, { recursive: true, force: true });
   }

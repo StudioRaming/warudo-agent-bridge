@@ -68,16 +68,21 @@ function copyEntry(from, to, roots) {
 // file's contents are copied instead, so the backup is not lost.
 function copyLink(from, to, roots) {
   let target = path.resolve(path.dirname(from), fs.readlinkSync(from));
+  // Where the target is now: a link naming the tree's place before a rename no longer resolves through itself.
+  let current = target;
   const root = roots.from.find((candidate) => inside(candidate, target));
-  if (root) target = path.join(roots.to, path.relative(root, target));
+  if (root) {
+    current = path.join(roots.from[0], path.relative(root, target));
+    target = path.join(roots.to, path.relative(root, target));
+  }
   let isFile = false;
-  try { isFile = !fs.statSync(from).isDirectory(); } catch { /* broken link */ }
+  try { isFile = !fs.statSync(current).isDirectory(); } catch { /* broken link */ }
   if (!isFile) return fs.symlinkSync(target, to, 'junction');
   try {
     fs.symlinkSync(target, to, 'file');
   } catch (error) {
     if (error.code !== 'EPERM') throw error;
-    fs.copyFileSync(from, to);
+    fs.copyFileSync(current, to);
   }
 }
 
