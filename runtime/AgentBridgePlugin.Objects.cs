@@ -271,7 +271,10 @@ namespace StudioRaming.WarudoAgentBridge
                 if (!(token is JArray) || token.Count() != 4) throw new ArgumentException("Expected a 4-number quaternion.");
                 float[] a = token.ToObject<float[]>();
                 if (a.Any(x => float.IsNaN(x) || float.IsInfinity(x) || Mathf.Abs(x) > 1.1f)) throw new ArgumentException("Invalid quaternion.");
-                return new Quaternion(a[0], a[1], a[2], a[3]);
+                // [0,0,0,0] passes the range check but is no rotation (Unity logs it as invalid and the transform breaks).
+                float length = Mathf.Sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]);
+                if (length < 0.001f) throw new ArgumentException("Invalid quaternion: length is zero; identity is [0,0,0,1].");
+                return new Quaternion(a[0] / length, a[1] / length, a[2] / length, a[3] / length);
             }
             if (type == typeof(Vector3)) return Vector(token);
             if (type == typeof(Color))
