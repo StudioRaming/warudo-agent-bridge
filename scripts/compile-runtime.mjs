@@ -49,6 +49,12 @@ const references = fs.readdirSync(layout.managed)
 
 const csc = findCsc();
 
+// Not fs.rmSync: on Windows, Node 24.11 ends the process (0xC0000409, no message) when the path holds CJK
+// letters, as a TEMP under C:\Users\<Korean or Japanese name> does. unlinkSync handles those paths.
+function removeFile(file) {
+  try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
 function compile(label, sources) {
   const out = path.join(os.tmpdir(), `warudo-agent-bridge-check-${process.pid}.dll`);
   const rsp = path.join(os.tmpdir(), `warudo-agent-bridge-check-${process.pid}.rsp`);
@@ -61,8 +67,8 @@ function compile(label, sources) {
   const started = Date.now();
   // /noconfig only counts on the command line; inside the response file csc ignores it (warning CS2023).
   const result = spawnSync('dotnet', ['exec', csc, '/noconfig', `@${rsp}`], { encoding: 'utf8' });
-  fs.rmSync(rsp, { force: true });
-  fs.rmSync(out, { force: true });
+  removeFile(rsp);
+  removeFile(out);
   const lines = `${result.stdout}${result.stderr}`.split(/\r?\n/).filter((line) => line.trim());
   // A source diagnostic reads "file(1,2): error CS0103: ..."; a command-line one starts the line
   // ("error CS0006: Metadata file ... could not be found", CS0009 for a native image, CS2001 for a missing source).
@@ -83,7 +89,7 @@ if (ok) {
   const bundlePath = path.join(os.tmpdir(), `${process.pid}-${RUNTIME_FILE}`);
   fs.writeFileSync(bundlePath, bundleRuntime(runtimeDir, 'check'));
   ok = compile(`bundle ${RUNTIME_FILE}`, [bundlePath]);
-  fs.rmSync(bundlePath, { force: true });
+  removeFile(bundlePath);
 }
 console.log(`${references.length} references from ${layout.managed}`);
 process.exit(ok ? 0 : 1);
