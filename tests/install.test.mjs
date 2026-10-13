@@ -171,6 +171,45 @@ test('a failed runtime swap puts the previous runtime back instead of leaving Pl
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+// The lock that stops the swap can also stop the removal of the old folder halfway: a terminal whose current
+// folder is the runtime folder blocks the rename and the final rmdir, and a scanner can hold a parked file.
+test('an old runtime folder that is only half removed is put back too', () => {
+  for (const where of ['in Playground', 'after it was parked', 'while backing up the parked folder']) {
+    const base = temp();
+    const layout = warudoLayout(fakeWarudo(base));
+    const folder = path.join(layout.playground, PLAYGROUND_FOLDER);
+    fs.mkdirSync(folder, { recursive: true });
+    const old = 'public sealed partial class AgentBridgePlugin { const string Version = "0.1.9"; }\n';
+    fs.writeFileSync(path.join(folder, RUNTIME_FILE), old);
+    const parkedPrefix = `${PLAYGROUND_FOLDER}-${process.pid}-`;
+    const { renameSync, rmSync, cpSync } = fs;
+    const parkedPath = (target) => path.basename(String(target)).startsWith(parkedPrefix);
+    fs.renameSync = (from, to) => {
+      if (where === 'in Playground' && from === folder) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return renameSync(from, to);
+    };
+    fs.rmSync = (target, options) => {
+      const halfway = where === 'in Playground' ? target === folder : where === 'after it was parked' && parkedPath(target);
+      if (!halfway) return rmSync(target, options);
+      fs.unlinkSync(path.join(target, RUNTIME_FILE));
+      throw Object.assign(new Error(`EPERM: operation not permitted, rmdir '${target}'`), { code: 'EPERM' });
+    };
+    fs.cpSync = (from, to, options) => {
+      if (where === 'while backing up the parked folder' && parkedPath(from)) throw Object.assign(new Error('EBUSY: resource busy or locked, copyfile'), { code: 'EBUSY' });
+      return cpSync(from, to, options);
+    };
+    try {
+      assert.throws(() => installRuntime(layout, { backupRoot: path.join(base, 'backup') }), /previous runtime was put back/, where);
+    } finally {
+      fs.renameSync = renameSync;
+      fs.rmSync = rmSync;
+      fs.cpSync = cpSync;
+    }
+    assert.equal(fs.readFileSync(path.join(folder, RUNTIME_FILE), 'utf8'), old, where);
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('reinstalling an unchanged runtime touches no file in Playground', () => {
   const base = temp();
   const layout = warudoLayout(fakeWarudo(base));

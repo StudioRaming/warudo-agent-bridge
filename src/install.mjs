@@ -34,12 +34,17 @@ export function runtimeVersionOf(dir) {
   return null;
 }
 
-function moveToBackup(target, backupRoot, label) {
+function copyToBackup(target, backupRoot, label) {
   if (!fs.existsSync(target)) return null;
   const destination = path.join(backupRoot, label);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.cpSync(target, destination, { recursive: true });
-  fs.rmSync(target, { recursive: true, force: true });
+  return destination;
+}
+
+function moveToBackup(target, backupRoot, label) {
+  const destination = copyToBackup(target, backupRoot, label);
+  if (destination) fs.rmSync(target, { recursive: true, force: true });
   return destination;
 }
 
@@ -54,14 +59,25 @@ function stagingDir(layout) {
 
 function moveOutOfPlayground(folder, layout, backupRoot, label) {
   const parked = path.join(stagingDir(layout), `${path.basename(folder)}-${process.pid}-${Date.now()}`);
+  const entry = { folder, backup: null };
   try {
     fs.renameSync(folder, parked);
+    entry.parked = parked;
   } catch (error) {
     // A locked file blocks the rename; fall back to per-file removal (costs extra reloads, still correct).
-    return { folder, backup: moveToBackup(folder, backupRoot, label), fallback: error.code };
+    entry.fallback = error.code;
   }
-  const backup = moveToBackup(parked, backupRoot, label);
-  return { folder, backup };
+  const source = entry.parked || folder;
+  try {
+    entry.backup = copyToBackup(source, backupRoot, label);
+    if (entry.backup) fs.rmSync(source, { recursive: true, force: true });
+  } catch (error) {
+    // The same lock can stop the copy or the removal halfway, after the folder left Playground or lost some of
+    // its files. Hand the entry to the caller so it can put the folder back.
+    error.movedEntry = entry;
+    throw error;
+  }
+  return entry;
 }
 
 // Installs the runtime as one bundled file. Unchanged: no file event, no reload.
@@ -108,13 +124,25 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
     } catch (error) {
       // The old runtime has already left Playground. A failure here (an antivirus holding the new file, a full
       // disk) used to leave Playground with an empty folder and WARUDO with no bridge at all, so put it back.
+      if (error.movedEntry) moved.push(error.movedEntry);
       fs.rmSync(staged, { force: true });
       if (!fs.existsSync(targetFile)) {
         try { fs.rmdirSync(target); } catch { /* not empty or already gone */ }
-        for (const { folder, backup } of moved) {
-          if (backup && !fs.existsSync(folder)) fs.cpSync(backup, folder, { recursive: true });
+        let restored = false;
+        let complete = true;
+        for (const { folder, backup, parked } of moved) {
+          try {
+            // force: false fills in what a half-finished removal deleted and leaves the files that stayed.
+            if (backup) fs.cpSync(backup, folder, { recursive: true, force: false });
+            else if (parked && fs.existsSync(parked) && !fs.existsSync(folder)) fs.renameSync(parked, folder);
+            else continue;
+            restored = true;
+          } catch {
+            complete = false;
+          }
         }
-        if (moved.some((entry) => entry.backup)) error.message += ' The previous runtime was put back; run install again.';
+        if (restored && complete) error.message += ' The previous runtime was put back; run install again.';
+        else if (!complete) error.message += ` Some of the previous runtime could not be put back; copy it from ${backupRoot} or run install again.`;
       }
       throw error;
     }
