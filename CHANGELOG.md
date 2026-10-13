@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- After a scene is opened from WARUDO's own menu, `warudo_character_blendshape` and `warudo_character_blendshapes` no longer report the previous scene's overrides as applied to a character with the same id; the old hold is dropped and the next call holds the shape on the new character.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.

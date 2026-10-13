@@ -43,6 +43,7 @@ namespace StudioRaming.WarudoAgentBridge
 
         sealed class BlendShapeOverrides : IBlendShapeEntryProvider
         {
+            public CharacterAsset Owner; // the instance this provider is registered on
             public readonly Dictionary<string, BlendShapeOverride> Entries = new Dictionary<string, BlendShapeOverride>(StringComparer.Ordinal);
             public IEnumerable<IBlendShapeEntry> ProvideBlendShapeEntries() { return Entries.Values.Cast<IBlendShapeEntry>().ToList(); }
         }
@@ -69,13 +70,26 @@ namespace StudioRaming.WarudoAgentBridge
 
         void ReleaseCharacterOverrides()
         {
-            foreach (var pair in blendShapeOverrides)
+            foreach (var held in blendShapeOverrides.Values)
             {
-                var character = Context.OpenedScene == null ? null : Context.OpenedScene.GetAsset(pair.Key) as CharacterAsset;
-                if (character != null) character.RemoveOverrideBlendShapeEntryProvider(pair.Value);
-                PutBack(pair.Value.Entries.Values);
+                held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
+                PutBack(held.Entries.Values);
             }
             blendShapeOverrides.Clear();
+        }
+
+        // The overrides held for this character instance. A scene opened from WARUDO's own UI
+        // destroys the characters without the bridge seeing it, and the new instance can reuse the
+        // id; a hold left on the old instance is dropped here, since it no longer reaches the model.
+        BlendShapeOverrides HeldOverrides(CharacterAsset c)
+        {
+            BlendShapeOverrides held;
+            if (!blendShapeOverrides.TryGetValue(c.Id, out held)) return null;
+            if (ReferenceEquals(held.Owner, c)) return held;
+            held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
+            PutBack(held.Entries.Values);
+            blendShapeOverrides.Remove(c.Id);
+            return null;
         }
 
         static void PutBack(IEnumerable<BlendShapeOverride> entries)
@@ -215,8 +229,7 @@ namespace StudioRaming.WarudoAgentBridge
             string query = ((string)p["query"] ?? "").Trim();
             int offset = Math.Max(0, (int?)p["offset"] ?? 0);
             int limit = Mathf.Clamp((int?)p["limit"] ?? 200, 1, 500);
-            BlendShapeOverrides held;
-            blendShapeOverrides.TryGetValue(c.Id, out held);
+            BlendShapeOverrides held = HeldOverrides(c);
             var renderers = new Dictionary<string, SkinnedMeshRenderer>();
             var rows = (c.BlendShapes ?? new Dictionary<string, List<string>>())
                 .Where(m => string.IsNullOrEmpty(mesh) || m.Key == mesh)
@@ -277,10 +290,10 @@ namespace StudioRaming.WarudoAgentBridge
                 if (float.IsNaN(value) || value < 0 || value > 1) throw new ArgumentException(property.Name + " must be within 0..1.");
                 prepared.Add(new BlendShapeOverride { Mesh = mesh, Shape = property.Name, Value = value });
             }
-            BlendShapeOverrides held;
-            if (!blendShapeOverrides.TryGetValue(c.Id, out held))
+            BlendShapeOverrides held = HeldOverrides(c);
+            if (held == null)
             {
-                held = new BlendShapeOverrides();
+                held = new BlendShapeOverrides { Owner = c };
                 blendShapeOverrides[c.Id] = held;
                 c.AddOverrideBlendShapeEntryProvider(held);
             }
