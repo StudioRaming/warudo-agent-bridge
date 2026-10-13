@@ -20,7 +20,7 @@ export function removeTemp(target) {
   try {
     fs.unlinkSync(target);
   } catch (error) {
-    if (stat.isSymbolicLink()) fs.rmdirSync(target); // a directory link
+    if (stat.isSymbolicLink() && (error.code === 'EPERM' || error.code === 'EISDIR')) fs.rmdirSync(target); // a directory link
     else if (error.code === 'EPERM') { fs.chmodSync(target, 0o666); fs.unlinkSync(target); } // a read-only file
     else throw error;
   }
