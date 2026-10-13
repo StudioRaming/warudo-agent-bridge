@@ -23,18 +23,19 @@ export function readRegistryStrings(pairs) {
   try {
     const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${reads.join('; ')}`],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 20_000 });
-    const lines = output.replace(/^﻿/, '').split(/\r?\n/);
-    return pairs.map((pair, index) => (lines[index] || '').trim());
-  } catch {
-    return pairs.map(([key, value]) => {
-      try {
-        const match = execFileSync('reg', ['query', key, '/v', value], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/REG_SZ\s+(.+)\s*$/m);
-        return match ? match[1].trim() : '';
-      } catch {
-        return ''; // key absent
-      }
-    });
-  }
+    const lines = output.replace(/^\uFEFF/, '').split(/\r?\n/);
+    const values = pairs.map((pair, index) => (lines[index] || '').trim());
+    // All empty can also mean PowerShell ran but could not read (a locked-down policy): let reg.exe try.
+    if (values.some(Boolean)) return values;
+  } catch { /* no PowerShell */ }
+  return pairs.map(([key, value]) => {
+    try {
+      const match = execFileSync('reg', ['query', key, '/v', value], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/REG_SZ\s+(.+)\s*$/m);
+      return match ? match[1].trim() : '';
+    } catch {
+      return ''; // key absent
+    }
+  });
 }
 
 function registrySteamPaths() {

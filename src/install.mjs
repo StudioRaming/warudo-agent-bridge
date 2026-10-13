@@ -198,8 +198,9 @@ export function writeLaunchers(home, env = process.env) {
   const bin = path.join(home, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const entry = path.join(appDir(home), 'bin', 'warudo-agent-bridge.mjs');
-  // The launchers live in <home>\bin, so the entry can always be reached from their own folder (%~dp0).
-  const target = `"${cmdPath(process.execPath, env)}" "${cmdPath(entry, env, `%~dp0${path.relative(bin, entry)}`)}"`;
+  // The launchers live in <home>\bin, so the entry can always be reached from their own folder (%~dp0). A Node
+  // path no variable can carry would be misread for certain, so node from PATH is the better bet.
+  const target = `"${cmdPath(process.execPath, env, 'node')}" "${cmdPath(entry, env, `%~dp0${path.relative(bin, entry)}`)}"`;
   fs.writeFileSync(path.join(bin, 'warudo-agent.cmd'), `@echo off\r\n${target} %*\r\n`);
   fs.writeFileSync(path.join(bin, 'warudo-agent-mcp.cmd'), `@echo off\r\n${target} mcp %*\r\n`);
 }

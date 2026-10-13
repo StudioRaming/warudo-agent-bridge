@@ -58,8 +58,11 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
   // Best effort and bounded: a closed WARUDO must not keep the client waiting on shutdown.
   async function close() {
     if (!leaseTaken) return;
-    const release = request('lease.release', {}, { ...transportOptions, timeoutMs: 1_000, reconnectMs: 500 }).catch(() => {});
-    await Promise.race([release, sleep(CLOSE_RELEASE_MS)]);
+    // retry: false, so a busy WARUDO does not get a second copy that outlives the race below.
+    const release = request('lease.release', {}, { ...transportOptions, timeoutMs: 1_000, reconnectMs: 500, retry: false }).catch(() => {});
+    let timer;
+    await Promise.race([release, new Promise((resolve) => { timer = setTimeout(resolve, CLOSE_RELEASE_MS); })]);
+    clearTimeout(timer);
   }
 
   // The runtime checks the lease before it runs anything, so a LEASE_REQUIRED
