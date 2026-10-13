@@ -133,8 +133,9 @@ export async function main(argv = process.argv.slice(2)) {
       return null; // keep running
     case 'install': {
       try {
-        printInstallReport(install(options), options);
-        return 0;
+        const report = install(options);
+        printInstallReport(report, options);
+        return report.clients.some((client) => client.status === 'failed') ? 1 : 0;
       } catch (error) {
         process.stderr.write(`install failed: ${error.message}\n`);
         return 1;
@@ -157,7 +158,14 @@ export async function main(argv = process.argv.slice(2)) {
     case 'status':
       return callOperation('status', {}, options);
     case 'lease': {
-      if (positional[1] === 'acquire') return callOperation('lease.acquire', positional[2] !== undefined ? { seconds: Number(positional[2]) } : {}, options);
+      if (positional[1] === 'acquire') {
+        const seconds = positional[2] === undefined ? undefined : Number(positional[2]);
+        if (seconds !== undefined && !(Number.isFinite(seconds) && seconds > 0)) {
+          print({ ok: false, error: { code: 'INVALID_PARAMS', message: 'lease acquire needs a number of seconds greater than 0 (the runtime keeps 5..600).' } });
+          return 2;
+        }
+        return callOperation('lease.acquire', seconds === undefined ? {} : { seconds }, options);
+      }
       if (positional[1] === 'release') return callOperation('lease.release', {}, options);
       break;
     }

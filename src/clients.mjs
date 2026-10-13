@@ -18,11 +18,22 @@ function backupFile(file, backupDir) {
   return target;
 }
 
-function writeAtomic(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, text, 'utf8');
-  fs.renameSync(temp, file);
+// A symlinked config (a dotfile repo) is updated through the link: renaming onto the link itself would replace it.
+// A failed write or rename leaves no temp file next to the user's config.
+export function writeAtomic(file, text) {
+  let target = file;
+  try {
+    if (fs.lstatSync(file).isSymbolicLink()) target = fs.realpathSync(file);
+  } catch { /* no file yet, or a dangling link: write at the path itself */ }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const temp = `${target}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(temp, text, 'utf8');
+    fs.renameSync(temp, target);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 // ---- Codex (config.toml) ----------------------------------------------------
@@ -65,18 +76,57 @@ function multiLineState(line, open) {
   return state;
 }
 
+const SERVER_NAMES = [SERVER_NAME, SERVER_NAME.replaceAll('-', '_')];
+const MANAGED_CODEX_KEYS = new Set(['command', 'args', 'cwd', 'startup_timeout_sec', 'tool_timeout_sec', 'enabled']);
+const isSubTableHeader = (line) => /^\s*\[\s*mcp_servers\s*\.\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9_-]+)\s*\./.test(line);
+const codexKey = (line) => {
+  const match = line.match(/^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*=/);
+  return match ? (match[1] ?? match[2] ?? match[3]) : null;
+};
+
+const INLINE_CODEX_MESSAGE = `config.toml defines ${SERVER_NAME} as an inline table or dotted key, which the installer cannot edit safely. Convert it to a [mcp_servers.${SERVER_NAME}] table or remove it, then run the command again. Nothing was written.`;
+
+// True when the bridge is spelled as an inline table or a dotted key (mcp_servers = { name = {...} },
+// name = {...} under [mcp_servers], mcp_servers.name.command = ...). Appending a [mcp_servers.name] table
+// next to one of those would define the server twice, which makes Codex reject the whole file.
+function hasInlineCodexServer(text) {
+  const name = SERVER_NAMES.map((value) => value.replace(/[-_]/g, '[-_]')).join('|');
+  const token = `(?:"(?:${name})"|'(?:${name})'|(?:${name}))`;
+  const rootDotted = new RegExp(`^\\s*mcp_servers\\s*\\.\\s*${token}\\s*[.=]`);
+  const rootInline = new RegExp(`^\\s*mcp_servers\\s*=.*(?:^|[{,\\s])${token}\\s*[.=]`);
+  const inTable = new RegExp(`^\\s*${token}\\s*[.=]`);
+  let multi = null;
+  let place = 'root'; // root, servers (a plain [mcp_servers] table) or other
+  for (const line of text.split(/\r?\n/)) {
+    const inString = multi !== null;
+    multi = multiLineState(line, multi);
+    if (inString) continue;
+    if (/^\s*\[/.test(line)) {
+      place = /^\s*\[\s*mcp_servers\s*\]\s*(#.*)?$/.test(line) ? 'servers' : 'other';
+    } else if (place === 'root' ? rootDotted.test(line) || rootInline.test(line) : place === 'servers' && inTable.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Removes every [mcp_servers.<name>] table (and its sub-tables) for the bridge,
 // including the 0.1 underscore spelling. Other bytes are left untouched: comments and
 // blank lines after the bridge's last key belong to whatever follows, so they stay.
+// `preserved` holds what the user added to the bridge's tables: key lines the installer does not
+// manage, and whole sub-tables such as [mcp_servers.warudo-agent-bridge.env].
 export function removeCodexServer(text) {
   const eol = text.includes('\r\n') ? '\r\n' : '\n';
   const lines = text.split(/\r?\n/);
-  const names = new Set([SERVER_NAME, SERVER_NAME.replaceAll('-', '_')]);
+  const names = new Set(SERVER_NAMES);
   const kept = [];
+  const preserved = { keys: [], tables: [] };
   let skipping = false;
   let pending = [];
   let removed = 0;
   let multi = null;
+  let block = null; // where the current table's lines are being collected, or null for a table we drop
+  let keepKey = false;
   for (const line of lines) {
     const inString = multi !== null;
     multi = multiLineState(line, multi);
@@ -86,21 +136,43 @@ export function removeCodexServer(text) {
       if (skipping && !ours) kept.push(...pending);
       pending = [];
       skipping = ours;
-      if (ours) removed += 1;
+      block = null;
+      keepKey = false;
+      if (ours) {
+        removed += 1;
+        if (isSubTableHeader(line)) {
+          block = { header: line.replace(/warudo_agent_bridge/, SERVER_NAME), lines: [] };
+          preserved.tables.push(block);
+        }
+      }
     } else if (skipping) {
       if (!inString && /^\s*(#.*)?$/.test(line)) pending.push(line);
-      else pending = []; // a key: the comments above it were inside the bridge's table
+      else {
+        // A key: the comments above it were inside the bridge's table.
+        if (block) block.lines.push(...pending, line);
+        else {
+          const key = inString ? null : codexKey(line);
+          if (key !== null) keepKey = !MANAGED_CODEX_KEYS.has(key);
+          if (keepKey) preserved.keys.push(...pending, line);
+        }
+        pending = [];
+      }
       continue;
     }
     if (!skipping) kept.push(line);
   }
   if (skipping) kept.push(...pending);
-  return { text: kept.join(eol), removed };
+  return { text: kept.join(eol), removed, preserved };
 }
 
 export function upsertCodexServer(text, { command, args, cwd }) {
-  const { text: base, removed } = removeCodexServer(text);
+  if (hasInlineCodexServer(text)) {
+    throw new Error(INLINE_CODEX_MESSAGE);
+  }
+  const { text: base, removed, preserved } = removeCodexServer(text);
   const eol = base.includes('\r\n') ? '\r\n' : '\n';
+  const seen = new Set();
+  const tables = preserved.tables.filter((table) => !seen.has(table.header.trim()) && seen.add(table.header.trim()));
   const block = [
     `[mcp_servers.${SERVER_NAME}]`,
     `command = ${tomlString(command)}`,
@@ -110,6 +182,8 @@ export function upsertCodexServer(text, { command, args, cwd }) {
     // Codex cuts tool calls at 60 s by default; opening a scene or waiting for a load can take longer.
     'tool_timeout_sec = 180',
     'enabled = true',
+    ...preserved.keys,
+    ...tables.flatMap((table) => ['', table.header, ...table.lines]),
   ].join(eol);
   const trimmed = base.replace(/(\r?\n)+$/, '');
   return { text: `${trimmed}${trimmed ? eol + eol : ''}${block}${eol}`, replaced: removed > 0 };
@@ -117,18 +191,31 @@ export function upsertCodexServer(text, { command, args, cwd }) {
 
 // ---- JSON configs (Claude Desktop, Cursor) --------------------------------
 
+// Editors on Windows save a BOM that JSON.parse rejects. Comments and trailing commas (JSONC) are not read:
+// the file is rewritten as plain JSON, so one that cannot be parsed is reported and left alone.
+function parseJsonConfig(text) {
+  try {
+    return JSON.parse(text.replace(/^﻿/, ''));
+  } catch (error) {
+    throw new Error(`The config file is not plain JSON (comments and trailing commas are not supported): fix it, then run the command again. Nothing was written. (${error.message})`);
+  }
+}
+
 export function upsertJsonServer(text, entry) {
-  const config = text && text.trim() ? JSON.parse(text) : {};
+  const config = text && text.replace(/^﻿/, '').trim() ? parseJsonConfig(text) : {};
   if (typeof config !== 'object' || Array.isArray(config)) throw new Error('config root is not an object');
   const servers = config.mcpServers && typeof config.mcpServers === 'object' ? config.mcpServers : {};
   const replaced = Object.prototype.hasOwnProperty.call(servers, SERVER_NAME);
-  config.mcpServers = { ...servers, [SERVER_NAME]: entry };
+  // Settings the user added to our entry (env, disabled, ...) stay; only command and args are ours.
+  const current = servers[SERVER_NAME];
+  const kept = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+  config.mcpServers = { ...servers, [SERVER_NAME]: { ...kept, ...entry } };
   return { text: `${JSON.stringify(config, null, 2)}\n`, replaced };
 }
 
 export function removeJsonServer(text) {
-  if (!text || !text.trim()) return { text, removed: false };
-  const config = JSON.parse(text);
+  if (!text || !text.replace(/^﻿/, '').trim()) return { text, removed: false };
+  const config = parseJsonConfig(text);
   if (!config.mcpServers || !Object.prototype.hasOwnProperty.call(config.mcpServers, SERVER_NAME)) return { text, removed: false };
   delete config.mcpServers[SERVER_NAME];
   return { text: `${JSON.stringify(config, null, 2)}\n`, removed: true };
@@ -232,7 +319,7 @@ export function unregisterClient(client, { backupDir }) {
     const before = fs.readFileSync(file, 'utf8');
     const result = client === 'codex' ? removeCodexServer(before) : removeJsonServer(before);
     const removed = client === 'codex' ? result.removed > 0 : result.removed;
-    if (!removed) return { client, status: 'absent' };
+    if (!removed) return client === 'codex' && hasInlineCodexServer(before) ? { client, status: 'failed', detail: INLINE_CODEX_MESSAGE } : { client, status: 'absent' };
     const backup = backupFile(file, backupDir);
     writeAtomic(file, result.text);
     return { client, status: 'removed', file, backup };
@@ -252,7 +339,7 @@ export function registrationStatus(client) {
     if (!fs.existsSync(file)) return 'no config';
     const text = fs.readFileSync(file, 'utf8');
     if (client === 'codex') return removeCodexServer(text).removed > 0 ? 'registered' : 'not registered';
-    const config = JSON.parse(text);
+    const config = parseJsonConfig(text);
     return config.mcpServers && config.mcpServers[SERVER_NAME] ? 'registered' : 'not registered';
   } catch (error) {
     return `error: ${error.message}`;

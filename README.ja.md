@@ -399,7 +399,7 @@ npx @studioraming/warudo-agent-bridge tools
 npx @studioraming/warudo-agent-bridge uninstall
 ```
 
-WARUDO Playground からランタイムを外して（完全に取り外すにはWARUDO再起動）、クライアントのMCP項目をバックアップと一緒に削除します。`--purge` を付けたら `backups` フォルダだけ残して `%USERPROFILE%\.warudo-agent-bridge` も削除します。
+WARUDO Playground からランタイムを外して（完全に取り外すにはWARUDO再起動）、クライアントのMCP項目をバックアップと一緒に削除します。`--purge` を付けたら `backups` フォルダだけ残して `%USERPROFILE%\.warudo-agent-bridge` も削除します。`install-receipt.json`、`app/package.json`、`runtime/state.json` のどれもないフォルダは削除しません。
 
 ### 開発
 

@@ -11,6 +11,12 @@
 - Re-registering with Claude Code keeps the previous `claude mcp get` output in the backup folder before removing the entry, and a failed `claude mcp add` now prints the command to run instead of leaving the bridge unregistered without a trace.
 - `uninstall` reports a bad option such as an unknown client as an error (exit code 1) instead of crashing, and `--purge` no longer fails when the home folder was never created.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
+- `uninstall --purge` now refuses a folder that is not a bridge home (no `install-receipt.json`, `app/package.json` of this package or `runtime/state.json`) before it removes anything.
+- Re-registering a client keeps what you added to the bridge entry: JSON clients keep `env`, `disabled` and other keys (only `command` and `args` are rewritten); Codex keeps the `.env` sub-table and unknown keys in the bridge table.
+- Codex configs that spell the bridge server as an inline table or a dotted key are reported as failed instead of getting a duplicate `[mcp_servers.warudo-agent-bridge]` table.
+- Client config writes remove their temp file on failure and write through a symlinked config; a JSON config with a BOM is read, and one with comments or trailing commas is reported as failed and left untouched.
+- `install` exits with code 1 when a client registration failed, after printing the report.
+- `lease acquire` rejects a seconds value that is not a number greater than 0 (`INVALID_PARAMS`, exit code 2) instead of silently taking the default lease.
 
 ## 0.2.0 - 2026-09-28
 
