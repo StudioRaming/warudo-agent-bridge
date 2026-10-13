@@ -45,26 +45,29 @@ const inside = (parent, child) => {
 function copyTree(from, to) {
   // fs.cpSync refused this too (ERR_FS_CP_EINVAL); copying a folder into itself would never end.
   if (inside(from, to)) throw new Error(`Cannot copy ${from} into itself (${to}).`);
-  copyEntry(from, to);
+  copyEntry(from, to, { from, to });
 }
 
-function copyEntry(from, to) {
+function copyEntry(from, to, roots) {
   const stat = fs.lstatSync(from);
   if (stat.isSymbolicLink()) {
-    copyLink(from, to);
+    copyLink(from, to, roots);
   } else if (stat.isDirectory()) {
     fs.mkdirSync(to, { recursive: true });
-    for (const name of fs.readdirSync(from)) copyEntry(path.join(from, name), path.join(to, name));
+    for (const name of fs.readdirSync(from)) copyEntry(path.join(from, name), path.join(to, name), roots);
   } else {
     fs.copyFileSync(from, to);
   }
 }
 
-// Like fs.cpSync, a link is copied as a link to the same place and never followed, so a broken one copies too.
-// A link to a folder, or a broken one (on Windows most likely a junction), becomes a junction: it needs no admin
-// rights. A file link needs them; without them the file's contents are copied instead, so the backup is not lost.
-function copyLink(from, to) {
-  const target = path.resolve(path.dirname(from), fs.readlinkSync(from));
+// A link is copied as a link and never followed, so a broken one copies too. One that points inside the copied
+// tree points to the same place in the copy, so a backup still holds together once the original is removed
+// (fs.cpSync kept it on the original); any other keeps its target. A link to a folder, or a broken one (on Windows
+// most likely a junction), becomes a junction: it needs no admin rights. A file link needs them; without them the
+// file's contents are copied instead, so the backup is not lost.
+function copyLink(from, to, roots) {
+  let target = path.resolve(path.dirname(from), fs.readlinkSync(from));
+  if (inside(roots.from, target)) target = path.join(roots.to, path.relative(roots.from, target));
   let isFile = false;
   try { isFile = !fs.statSync(from).isDirectory(); } catch { /* broken link */ }
   if (!isFile) return fs.symlinkSync(target, to, 'junction');

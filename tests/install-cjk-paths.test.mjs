@@ -22,7 +22,8 @@ test('install, reinstall and uninstall --purge work in a home and WARUDO folder 
     const emptyPath = path.join(base, 'empty-path');
     fs.mkdirSync(emptyPath);
     // Links take the link branch of the copy and removal: a broken junction in the runtime folder before the
-    // reinstall gets backed up, and a junction in the home to a folder outside it must survive --purge.
+    // reinstall gets backed up, a junction inside the app to its own docs points into the app backup, and a
+    // junction in the home to a folder outside it must survive --purge.
     const runtime = path.join(warudo, 'Warudo_Data', 'StreamingAssets', 'Playground', PLAYGROUND_FOLDER);
     const outside = path.join(base, '바깥 폴더');
     fs.mkdirSync(outside);
@@ -33,6 +34,7 @@ test('install, reinstall and uninstall --purge work in a home and WARUDO folder 
       `const options = { home: ${JSON.stringify(home)}, warudo: ${JSON.stringify(warudo)}, clients: 'none' };`,
       "const first = install(options); console.log('install', first.app.copied, first.runtime.status);",
       `fs.symlinkSync(${JSON.stringify(path.join(base, '없는 폴더'))}, ${JSON.stringify(path.join(runtime, '끊긴 링크'))}, 'junction');`,
+      `fs.symlinkSync(${JSON.stringify(path.join(home, 'app', 'docs'))}, ${JSON.stringify(path.join(home, 'app', '문서 링크'))}, 'junction');`,
       "const second = install(options); console.log('reinstall', second.app.copied, second.runtime.status);",
       `fs.symlinkSync(${JSON.stringify(outside)}, ${JSON.stringify(path.join(home, '바깥 링크'))}, 'junction');`,
       "const removed = uninstall({ ...options, purge: true }); console.log('uninstall', removed.purged);",
@@ -51,6 +53,8 @@ test('install, reinstall and uninstall --purge work in a home and WARUDO folder 
     assert.ok(backups.some((name) => {
       try { return fs.lstatSync(path.join(home, 'backups', name, 'playground', PLAYGROUND_FOLDER, '끊긴 링크')).isSymbolicLink(); } catch { return false; }
     }), backups.join(', '));
+    const appBackup = backups.map((name) => path.join(home, 'backups', name, 'app')).find((app) => fs.existsSync(path.join(app, 'package.json')));
+    assert.equal(path.resolve(fs.readlinkSync(path.join(appBackup, '문서 링크'))).toLowerCase(), path.join(appBackup, 'docs').toLowerCase());
     assert.deepEqual(fs.readdirSync(outside), ['남김.txt']);
     assert.equal(fs.existsSync(path.join(warudo, 'Warudo_Data', 'StreamingAssets', 'Playground', PLAYGROUND_FOLDER, RUNTIME_FILE)), false);
   } finally {

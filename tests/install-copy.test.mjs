@@ -41,6 +41,35 @@ test('uninstall backs up broken and live folder links as links and leaves their 
   }
 });
 
+// A relative file link to a file in the same folder still works in the backup after the folder is removed. File links
+// need admin rights or Developer Mode on Windows (CI runners have them), so the test skips without them.
+test('uninstall backs up a link to a file in the same folder so it works after the original is gone', async (t) => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-copy-'));
+  try {
+    const root = path.join(base, 'steamapps', 'common', 'Warudo');
+    const runtime = path.join(root, 'Warudo_Data', 'StreamingAssets', 'Playground', PLAYGROUND_FOLDER);
+    fs.mkdirSync(path.join(runtime, 'data'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'Warudo_Data', 'Managed'), { recursive: true });
+    fs.writeFileSync(path.join(runtime, 'data', 'real.txt'), 'real');
+    try {
+      fs.symlinkSync(path.join('data', 'real.txt'), path.join(runtime, 'notes.txt'), 'file');
+    } catch (error) {
+      if (error.code !== 'EPERM') throw error;
+      t.skip('creating a file link needs admin rights or Developer Mode');
+      return;
+    }
+
+    const backup = removeRuntime(warudoLayout(root), path.join(base, 'backups'));
+
+    assert.equal(fs.existsSync(runtime), false);
+    assert.equal(path.resolve(path.dirname(path.join(backup, 'notes.txt')), fs.readlinkSync(path.join(backup, 'notes.txt'))).toLowerCase(),
+      path.join(backup, 'data', 'real.txt').toLowerCase());
+    assert.equal(fs.readFileSync(path.join(backup, 'notes.txt'), 'utf8'), 'real');
+  } finally {
+    await fs.promises.rm(base, { recursive: true, force: true });
+  }
+});
+
 // A home inside a folder install copies from (install --home .\src\home) would copy that folder into itself without
 // end. Runs in a child with an empty PATH and a timeout, so a regression can neither reach a real claude CLI nor hang.
 test('install refuses a home inside a folder it copies from, before any file changes', async () => {
