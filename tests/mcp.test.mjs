@@ -197,3 +197,33 @@ test('the stdio entry point speaks JSON-RPC lines', async () => {
     await runtime.stop();
   }
 });
+
+// README: "Changes with uncertain results do not auto-retry. Reads and absolute-value writes retry once across a reload."
+// The server decides this from the tool kind (IDEMPOTENT_KINDS), so it is checked through createServer, not request().
+test('after an INTERRUPTED answer a set tool is sent again and a write tool is not', async () => {
+  for (const [name, args, retried] of [['warudo_camera_zoom', { fieldOfView: 35 }, true], ['warudo_asset_add', { typeId: 'x' }, false]]) {
+    const runtime = await startFakeRuntime({ respond: false, handler: (op) => ({ done: op }) });
+    runtime.control.interruptOnReload = true;
+    try {
+      setTimeout(async () => {
+        await runtime.writeState({ sessionId: `reloaded-${name}` });
+        runtime.control.respond = true;
+      }, 300);
+      const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 10_000 });
+      const reply = await call(server, 1, 'tools/call', { name, arguments: args });
+      const payload = JSON.parse(reply.result.content[0].text);
+      if (retried) {
+        assert.equal(reply.result.isError, false, name);
+        assert.deepEqual(payload, { done: 'camera.zoom' });
+        assert.deepEqual(runtime.seen.map((r) => r.operation), ['camera.zoom', 'camera.zoom']);
+      } else {
+        assert.equal(reply.result.isError, true, name);
+        assert.equal(payload.code, 'INTERRUPTED');
+        assert.equal(payload.retrySafe, false);
+        assert.deepEqual(runtime.seen.map((r) => r.operation), ['asset.add'], 'a change with an uncertain result is not repeated');
+      }
+    } finally {
+      await runtime.stop();
+    }
+  }
+});
