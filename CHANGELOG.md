@@ -7,6 +7,7 @@
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
+- `install` and `doctor` find the installed WARUDO when an earlier Steam library still holds a WARUDO folder that an uninstall left behind (user characters and scenes keep it from being removed): a library with `Warudo.exe` now wins over that folder.
 
 ## 0.2.0 - 2026-09-28
 
