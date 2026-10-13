@@ -69,12 +69,18 @@ namespace StudioRaming.WarudoAgentBridge
             return character;
         }
 
+        // Runs from OnSceneUnloaded and OnDestroy: one hold that fails must not stop the others, nor the
+        // lease and state writes that follow in OnDestroy.
         void ReleaseCharacterOverrides()
         {
             foreach (var held in blendShapeOverrides.Values)
             {
-                held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
-                PutBack(held.Owner, held.Entries.Values);
+                try
+                {
+                    held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
+                    PutBack(held.Owner, held.Entries.Values);
+                }
+                catch (Exception e) { Debug.LogWarning("[WARUDO Agent Bridge] Could not release a blendshape hold: " + e.Message); }
             }
             blendShapeOverrides.Clear();
         }

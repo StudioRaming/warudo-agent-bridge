@@ -31,6 +31,7 @@ test('a blendshape hold belongs to the character instance it was registered on a
     fs.writeFileSync(source, [
       '#pragma warning disable 649', // Add-Type fails on warnings; this slice never assigns BlendShapeOverride.Mesh
       'using System; using System.Collections.Generic; using System.Linq;',
+      'public static class Debug { public static int Warnings; public static void LogWarning(string message) { Warnings++; } }',
       'public interface IBlendShapeEntry { }',
       'public interface IBlendShapeEntryProvider { IEnumerable<IBlendShapeEntry> ProvideBlendShapeEntries(); }',
       'public class Mesh { public string[] Shapes = new string[0]; public int GetBlendShapeIndex(string shape) { return Array.IndexOf(Shapes, shape); } }',
@@ -63,9 +64,11 @@ test('a blendshape hold belongs to the character instance it was registered on a
       '    reloaded.Body.sharedMesh.Shapes = new[] { "Blink", "Angry", "Smile" };',
       '    var kept = new BlendShapeOverrides { Owner = reloaded };',
       '    kept.Entries["Body/Smile"] = new BlendShapeOverride { Mesh = "Body", Shape = "Smile", Value = 1, Before = new List<HeldWeight> { new HeldWeight { Renderer = null, Mesh = "Body", Shape = "Smile", Index = 7, Weight = 0.5f } } };',
+      // A hold whose release throws (no owner here) is logged and skipped; the holds after it are still released.
+      '    holds.blendShapeOverrides[Guid.NewGuid()] = new BlendShapeOverrides();',
       '    holds.blendShapeOverrides[reloaded.Id] = kept; reloaded.AddOverrideBlendShapeEntryProvider(kept);',
       '    holds.ReleaseCharacterOverrides();',
-      '    return state + "|" + reopened.Providers.Count + "/" + reloaded.Providers.Count + "/" + holds.blendShapeOverrides.Count + "/" + reloaded.Body.Weights[2];',
+      '    return state + "|" + reopened.Providers.Count + "/" + reloaded.Providers.Count + "/" + holds.blendShapeOverrides.Count + "/" + reloaded.Body.Weights[2] + "/" + Debug.Warnings;',
       '  }',
       '}',
       '',
@@ -80,8 +83,9 @@ test('a blendshape hold belongs to the character instance it was registered on a
     // from the old instance and puts the held renderer weight back.
     assert.equal(stale, 'True/True/0/0/0.25');
     // Release unregisters each hold from the instance it was registered on, and a weight whose renderer a model
-    // reload destroyed is put back on the new model's renderer, at the shape's index there.
-    assert.equal(released, '0/0/0/0.5');
+    // reload destroyed is put back on the new model's renderer, at the shape's index there. The hold that threw
+    // is logged once and the dictionary still ends empty.
+    assert.equal(released, '0/0/0/0.5/1');
   } finally {
     await fs.promises.rm(dir, { recursive: true, force: true });
   }
