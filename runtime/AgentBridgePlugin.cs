@@ -365,7 +365,8 @@ namespace StudioRaming.WarudoAgentBridge
 
         // The key may end a longer name (access_token, accessToken, client_secret) and may be quoted ("token": "...").
         // Redacting a harmless value that happens to end in such a name is the cheaper mistake.
-        static readonly Regex SecretValue = new Regex(@"(?i)(token|password|passwd|secret|credential|api[_-]?key)([""']?\s*[:=]\s*)(""[^""]*""|'[^']*'|\S+)", RegexOptions.Compiled);
+        // A quoted value runs to its closing quote past backslash escapes, so "a\"b" is hidden whole, not cut at \".
+        static readonly Regex SecretValue = new Regex(@"(?i)(token|password|passwd|secret|credential|api[_-]?key)([""']?\s*[:=]\s*)(""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\S+)", RegexOptions.Compiled);
         // Authorization and cookie values hold several words or pairs (Bearer x, a=1; b=2), so the rest of the line goes.
         static readonly Regex HeaderValue = new Regex(@"(?i)(?<![a-z0-9])(authorization|cookie)([""']?\s*[:=]\s*)[^\r\n]*", RegexOptions.Compiled);
         static readonly Regex BearerValue = new Regex(@"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+", RegexOptions.Compiled);

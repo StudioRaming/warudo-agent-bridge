@@ -41,6 +41,10 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
     ['{"token": "TOKEN4", "name": "Miku"}', ['TOKEN4']],
     ['client_secret=SECRET5 password: PASS6', ['SECRET5', 'PASS6']],
     ['refresh accessToken=TOKEN7 apiKey: KEY8', ['TOKEN7', 'KEY8']],
+    // Before the fix a quoted value ended at the escaped quote, so the rest of the password stayed.
+    ['{"password":"prefix\\"LEAKED9"}', ['LEAKED9']],
+    ["password='it\\'s PASS10'", ['PASS10']],
+    ['{"secret": "SECRET11\\\\", "name": "Miku"}', ['SECRET11']],
   ];
   const plain = ['Loaded character Miku in 2.3 s', 'tokenizer ready'];
   const out = redact([...cases.map(([message]) => message), ...plain]);
@@ -49,4 +53,5 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
     assert.match(out[index], /REDACTED/);
   });
   assert.deepEqual(out.slice(cases.length), plain, 'text without a secret is unchanged');
+  assert.ok(out[cases.length - 1].endsWith(', "name": "Miku"}'), `an escaped backslash ends the value at its quote: ${out[cases.length - 1]}`);
 });
