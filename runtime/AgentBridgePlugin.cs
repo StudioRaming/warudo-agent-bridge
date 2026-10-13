@@ -279,7 +279,9 @@ namespace StudioRaming.WarudoAgentBridge
                     // A staging file left by an earlier failed rotation is finished instead of re-moving the log over it.
                     string rotated = Path.Combine(root, "commands.1.jsonl");
                     string staging = Path.Combine(root, "commands.rotating");
-                    if (!File.Exists(staging) && File.Exists(log)) File.Move(log, staging);
+                    // The flag can be stale: Maintenance measured the log, this method rotated it on an earlier flag, then
+                    // Maintenance set the flag again. Rotating that short log would overwrite the full history in commands.1.jsonl.
+                    if (!File.Exists(staging) && File.Exists(log) && new FileInfo(log).Length > retention.CommandLogMaxMB * 1024 * 1024) File.Move(log, staging);
                     if (File.Exists(staging))
                     {
                         if (File.Exists(rotated)) File.Delete(rotated);
