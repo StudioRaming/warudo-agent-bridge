@@ -144,6 +144,33 @@ test('runtime install moves a 0.1 copy to backups and reports foreign copies wit
   fs.rmSync(base, { recursive: true, force: true });
 });
 
+test('a failed runtime swap puts the previous runtime back instead of leaving Playground empty', () => {
+  const base = temp();
+  const layout = warudoLayout(fakeWarudo(base));
+  const folder = path.join(layout.playground, PLAYGROUND_FOLDER);
+  fs.mkdirSync(folder, { recursive: true });
+  const old = 'public sealed partial class AgentBridgePlugin { const string Version = "0.1.9"; }\n';
+  fs.writeFileSync(path.join(folder, RUNTIME_FILE), old);
+  // An antivirus scanner still holds the freshly written bundle when it is moved into Playground.
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (String(to).endsWith(RUNTIME_FILE)) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' });
+    return rename(from, to);
+  };
+  try {
+    assert.throws(() => installRuntime(layout, { backupRoot: path.join(base, 'backup') }), /EPERM.*previous runtime was put back/);
+  } finally {
+    fs.renameSync = rename;
+  }
+  assert.deepEqual(fs.readdirSync(folder), [RUNTIME_FILE]);
+  assert.equal(fs.readFileSync(path.join(folder, RUNTIME_FILE), 'utf8'), old);
+  const staging = path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+  assert.deepEqual(fs.readdirSync(staging).filter((name) => name.endsWith('.tmp')), []);
+  // Once the file is free again, install goes through.
+  assert.equal(installRuntime(layout, { backupRoot: path.join(base, 'backup2') }).version, VERSION);
+  fs.rmSync(base, { recursive: true, force: true });
+});
+
 test('reinstalling an unchanged runtime touches no file in Playground', () => {
   const base = temp();
   const layout = warudoLayout(fakeWarudo(base));

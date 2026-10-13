@@ -58,10 +58,10 @@ function moveOutOfPlayground(folder, layout, backupRoot, label) {
     fs.renameSync(folder, parked);
   } catch (error) {
     // A locked file blocks the rename; fall back to per-file removal (costs extra reloads, still correct).
-    return { backup: moveToBackup(folder, backupRoot, label), fallback: error.code };
+    return { folder, backup: moveToBackup(folder, backupRoot, label), fallback: error.code };
   }
   const backup = moveToBackup(parked, backupRoot, label);
-  return { backup };
+  return { folder, backup };
 }
 
 // Installs the runtime as one bundled file. Unchanged: no file event, no reload.
@@ -98,12 +98,26 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
 
   const moved = [];
   if (!unchanged) {
-    for (const folder of legacy) moved.push(moveOutOfPlayground(folder, layout, backupRoot, path.join('playground', path.basename(folder))));
-    if (current) moved.push(moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)));
-    fs.mkdirSync(target, { recursive: true });
     const staged = path.join(stagingDir(layout), `${RUNTIME_FILE}.${process.pid}.tmp`);
-    fs.writeFileSync(staged, bundle, 'utf8');
-    fs.renameSync(staged, targetFile);
+    try {
+      for (const folder of legacy) moved.push(moveOutOfPlayground(folder, layout, backupRoot, path.join('playground', path.basename(folder))));
+      if (current) moved.push(moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)));
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(staged, bundle, 'utf8');
+      fs.renameSync(staged, targetFile);
+    } catch (error) {
+      // The old runtime has already left Playground. A failure here (an antivirus holding the new file, a full
+      // disk) used to leave Playground with an empty folder and WARUDO with no bridge at all, so put it back.
+      fs.rmSync(staged, { force: true });
+      if (!fs.existsSync(targetFile)) {
+        try { fs.rmdirSync(target); } catch { /* not empty or already gone */ }
+        for (const { folder, backup } of moved) {
+          if (backup && !fs.existsSync(folder)) fs.cpSync(backup, folder, { recursive: true });
+        }
+        if (moved.some((entry) => entry.backup)) error.message += ' The previous runtime was put back; run install again.';
+      }
+      throw error;
+    }
   }
   const strays = findStrayCopies(layout.playground, target);
   return { target: targetFile, changed: !unchanged, previousVersion, version: runtimeVersionOf(target), backups: moved.map((m) => m.backup).filter(Boolean), fallbacks: moved.filter((m) => m.fallback).length, strays };
