@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import process from 'node:process';
-import { request, responseError, defaultOwner, BridgeUnknownError } from './transport.mjs';
+import { request, responseError, BridgeUnknownError } from './transport.mjs';
 import { TOOLS } from './tools.mjs';
 import { runStdioServer } from './mcp-server.mjs';
 import { install, uninstall, doctor } from './install.mjs';
@@ -19,7 +19,8 @@ Usage:
   warudo-agent-bridge tools
   warudo-agent-bridge version
 
-Common options: --home DIR (default %USERPROFILE%\\.warudo-agent-bridge), --owner ID
+Common options: --home DIR (default %USERPROFILE%\\.warudo-agent-bridge), --owner ID (default "cli", shared by every CLI call)
+Writes need the lease: run "lease acquire", then the calls, then "lease release".
 On Windows prefer --params-file or --params-stdin so shell quoting cannot change the JSON.
 `;
 
@@ -66,8 +67,12 @@ async function readStdin() {
   return value;
 }
 
+// Every CLI call is its own process, so the default owner is fixed: `lease acquire`, the writes after it
+// and `lease release` must name the same owner, or the writes get LEASE_REQUIRED and the release LEASE_BUSY.
+const CLI_OWNER = 'cli';
+
 async function callOperation(operation, params, options) {
-  const owner = options.owner || process.env.WARUDO_AGENT_BRIDGE_OWNER || defaultOwner('cli');
+  const owner = options.owner || process.env.WARUDO_AGENT_BRIDGE_OWNER || CLI_OWNER;
   try {
     const tool = TOOLS.find((entry) => entry.operation === operation && !entry.local);
     const idempotent = operation === 'status' || operation === 'lease.status' || (tool !== undefined && ['read', 'set', 'lease'].includes(tool.kind));

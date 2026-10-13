@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Command-line writes work: every CLI call now uses the owner `cli` unless `--owner` or `WARUDO_AGENT_BRIDGE_OWNER` says otherwise. Each call used to get a new owner, so after `lease acquire` the writes failed with `LEASE_REQUIRED`, and `lease release` failed with `LEASE_BUSY` and left the lease blocking MCP agents until it expired.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.

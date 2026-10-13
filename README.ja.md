@@ -393,6 +393,14 @@ npx @studioraming/warudo-agent-bridge tools
 
 インストール後は `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd` が同じコマンドラインのショートカットです。
 
+WARUDOを変更する呼び出しには書き込みリースが必要です。先に取得し、終わったら解放してください（`zoom.json` の中身は `{"fieldOfView": 30}`）。
+
+```bash
+npx @studioraming/warudo-agent-bridge lease acquire 60
+npx @studioraming/warudo-agent-bridge call camera.zoom --params-file zoom.json
+npx @studioraming/warudo-agent-bridge lease release
+```
+
 ### アンインストール
 
 ```bash
