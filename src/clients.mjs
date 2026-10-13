@@ -79,9 +79,18 @@ function multiLineState(line, open) {
 const SERVER_NAMES = [SERVER_NAME, SERVER_NAME.replaceAll('-', '_')];
 const MANAGED_CODEX_KEYS = new Set(['command', 'args', 'cwd', 'startup_timeout_sec', 'tool_timeout_sec', 'enabled']);
 const isSubTableHeader = (line) => /^\s*\[\s*mcp_servers\s*\.\s*(?:"[^"]+"|'[^']+'|[A-Za-z0-9_-]+)\s*\./.test(line);
+const KEY_PART = String.raw`(?:"[^"]*"|'[^']*'|[A-Za-z0-9_-]+)`;
+const KEY_LINE = new RegExp(String.raw`^\s*(${KEY_PART}(?:\s*\.\s*${KEY_PART})*)\s*=`);
+// The key path of a `key = value` line (a dotted key such as env.TOKEN gives ['env', 'TOKEN']), or null.
 const codexKey = (line) => {
-  const match = line.match(/^\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_-]+))\s*=/);
-  return match ? (match[1] ?? match[2] ?? match[3]) : null;
+  const match = line.match(KEY_LINE);
+  return match ? match[1].match(new RegExp(KEY_PART, 'g')).map((part) => part.replace(/^(["'])(.*)\1$/, '$2')) : null;
+};
+// One entry per key path, the first in the file winning: keys kept from both the current and the 0.1
+// table must not define a key twice, which makes Codex reject the file.
+const uniqueKeyLines = (entries) => {
+  const seen = new Set();
+  return entries.filter((entry) => !seen.has(entry.path) && seen.add(entry.path)).flatMap((entry) => entry.lines);
 };
 
 const INLINE_CODEX_MESSAGE = `config.toml defines ${SERVER_NAME} as an inline table or dotted key, which the installer cannot edit safely. Convert it to a [mcp_servers.${SERVER_NAME}] table or remove it, then run the command again. Nothing was written.`;
@@ -125,7 +134,7 @@ export function removeCodexServer(text) {
   let pending = [];
   let removed = 0;
   let multi = null;
-  let block = null; // where the current table's lines are being collected, or null for a table we drop
+  let target = null; // the bridge table being read: its key entries and the keys the installer manages
   let keepKey = false;
   for (const line of lines) {
     const inString = multi !== null;
@@ -136,24 +145,35 @@ export function removeCodexServer(text) {
       if (skipping && !ours) kept.push(...pending);
       pending = [];
       skipping = ours;
-      block = null;
+      target = null;
       keepKey = false;
       if (ours) {
         removed += 1;
         if (isSubTableHeader(line)) {
-          block = { header: line.replace(/warudo_agent_bridge/, SERVER_NAME), lines: [] };
-          preserved.tables.push(block);
+          // The same sub-table in the current and the 0.1 table is collected once, its keys merged.
+          const header = line.replace(/warudo_agent_bridge/, SERVER_NAME);
+          let table = preserved.tables.find((entry) => entry.header.trim() === header.trim());
+          if (!table) preserved.tables.push(table = { header, keys: [] });
+          target = { entries: table.keys, managed: null };
+        } else {
+          target = { entries: preserved.keys, managed: MANAGED_CODEX_KEYS };
         }
       }
     } else if (skipping) {
       if (!inString && /^\s*(#.*)?$/.test(line)) pending.push(line);
       else {
-        // A key: the comments above it were inside the bridge's table.
-        if (block) block.lines.push(...pending, line);
-        else {
-          const key = inString ? null : codexKey(line);
-          if (key !== null) keepKey = !MANAGED_CODEX_KEYS.has(key);
-          if (keepKey) preserved.keys.push(...pending, line);
+        // A key line takes the comments above it; a line that continues a value (a multi-line array or
+        // string) goes with the key before it.
+        const key = inString ? null : codexKey(line);
+        if (key !== null) {
+          keepKey = !(target.managed && target.managed.has(key[0]));
+          if (keepKey) target.entries.push({ path: JSON.stringify(key), lines: [...pending, line] });
+        } else if (keepKey) {
+          target.entries[target.entries.length - 1].lines.push(...pending, line);
+        } else if (!target.managed) {
+          // A sub-table line the key pattern does not read (an escaped quote in a key) is kept as it is.
+          target.entries.push({ path: Symbol('unread'), lines: [...pending, line] });
+          keepKey = true;
         }
         pending = [];
       }
@@ -171,8 +191,6 @@ export function upsertCodexServer(text, { command, args, cwd }) {
   }
   const { text: base, removed, preserved } = removeCodexServer(text);
   const eol = base.includes('\r\n') ? '\r\n' : '\n';
-  const seen = new Set();
-  const tables = preserved.tables.filter((table) => !seen.has(table.header.trim()) && seen.add(table.header.trim()));
   const block = [
     `[mcp_servers.${SERVER_NAME}]`,
     `command = ${tomlString(command)}`,
@@ -182,8 +200,8 @@ export function upsertCodexServer(text, { command, args, cwd }) {
     // Codex cuts tool calls at 60 s by default; opening a scene or waiting for a load can take longer.
     'tool_timeout_sec = 180',
     'enabled = true',
-    ...preserved.keys,
-    ...tables.flatMap((table) => ['', table.header, ...table.lines]),
+    ...uniqueKeyLines(preserved.keys),
+    ...preserved.tables.flatMap((table) => ['', table.header, ...uniqueKeyLines(table.keys)]),
   ].join(eol);
   const trimmed = base.replace(/(\r?\n)+$/, '');
   return { text: `${trimmed}${trimmed ? eol + eol : ''}${block}${eol}`, replaced: removed > 0 };
@@ -283,7 +301,12 @@ export function registerClient(client, entry, { backupDir }) {
           ...(removed ? { note: `The previous user-scope registration was removed (it is recorded in ${previous}); run the command to register again.` } : {}),
         };
       }
-      return { client, status: existed ? 'updated' : 'registered', detail: 'user scope' };
+      // claude mcp add gets only the command, so settings the user added to the old entry (env, headers) are
+      // not carried over; say so and point at the record instead of dropping them silently.
+      return {
+        client, status: existed ? 'updated' : 'registered', detail: 'user scope',
+        ...(removed ? { note: `Only the command was registered again; add back any environment variables or headers the previous entry had (recorded in ${previous}).` } : {}),
+      };
     }
     if (client === 'codex') {
       const file = path.join(codexHome(), 'config.toml');

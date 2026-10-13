@@ -34,3 +34,26 @@ test('a failed claude mcp add after removing the old entry keeps a record and gi
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test('a successful re-registration says only the command was carried over and where the old entry is recorded', { skip: process.platform !== 'win32' && 'the fake CLI is a .cmd shim' }, () => {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-claude-'));
+  const savedPath = process.env.PATH;
+  try {
+    fs.writeFileSync(path.join(scratch, 'claude.cmd'), [
+      '@echo off',
+      'if "%2"=="get" (echo   Environment: & echo     WARUDO_AGENT_BRIDGE_HOME=D:\\bridge & exit /b 0)',
+      'exit /b 0',
+      '',
+    ].join('\r\n'));
+    process.env.PATH = scratch;
+    const backupDir = path.join(scratch, 'backups');
+    const result = registerClient('claude-code', { command: 'node', args: ['C:\\new\\warudo-agent-bridge.mjs', 'mcp'] }, { backupDir });
+    assert.equal(result.status, 'updated');
+    assert.match(result.note, /Only the command was registered again/);
+    assert.ok(result.note.includes(path.join(backupDir, 'claude-code-mcp-get.txt')));
+    assert.match(fs.readFileSync(path.join(backupDir, 'claude-code-mcp-get.txt'), 'utf8'), /WARUDO_AGENT_BRIDGE_HOME=D:/);
+  } finally {
+    process.env.PATH = savedPath;
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+});

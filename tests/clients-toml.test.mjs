@@ -91,3 +91,24 @@ for (const [label, text] of [
     }
   });
 }
+
+test('a re-install with both the current and the 0.1 bridge table defines each kept key and sub-table once', () => {
+  const entry = { command: 'node', args: ['bridge.mjs'] };
+  const before = [
+    '[mcp_servers.warudo-agent-bridge]', 'command = "new"', 'enabled = true', 'env.TOKEN = "a"', 'note = "current"', '',
+    '[mcp_servers.warudo-agent-bridge.env]', 'HOME_A = "1"', '',
+    '[mcp_servers.warudo_agent_bridge]', 'command = "old"', 'note = "legacy"', 'extra = 1', '',
+    '[mcp_servers.warudo_agent_bridge.env]', 'HOME_A = "2"', 'HOME_B = "3"', '',
+  ].join('\n');
+  const updated = upsertCodexServer(before, entry).text;
+  assert.equal(updated.match(/^note = /gm).length, 1);
+  assert.match(updated, /^note = "current"$/m, 'the first table in the file wins');
+  assert.match(updated, /^env\.TOKEN = "a"$/m, 'a dotted key after a managed key is kept');
+  assert.match(updated, /^extra = 1$/m);
+  assert.equal(updated.match(/^\[mcp_servers\.warudo-agent-bridge\.env\]$/gm).length, 1);
+  assert.equal(updated.match(/^HOME_A = /gm).length, 1);
+  assert.match(updated, /^HOME_A = "1"$/m);
+  assert.match(updated, /^HOME_B = "3"$/m, 'keys only the 0.1 sub-table had are merged in');
+  assert.equal(updated.includes('warudo_agent_bridge'), false);
+  assert.equal(upsertCodexServer(updated, entry).text, updated, 'a second run changes nothing');
+});
