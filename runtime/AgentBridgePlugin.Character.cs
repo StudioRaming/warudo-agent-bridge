@@ -163,7 +163,7 @@ namespace StudioRaming.WarudoAgentBridge
                     else
                     {
                         if (!c.HasExpression(name))
-                            throw new ArgumentException("Unknown expression '" + name + "'. Expressions: " + string.Join(", ", c.Expressions.Select(e => e.Name)));
+                            throw new ArgumentException("Unknown expression '" + name + "'. Expressions: " + string.Join(", ", (c.Expressions ?? new CharacterAsset.ExpressionData[0]).Select(e => e.Name)));
                         if (action == "enter") c.EnterExpression(name, transient);
                         else if (action == "exit") c.ExitExpression(name);
                         else throw new ArgumentException("action must be enter, exit or exitAll.");
@@ -346,45 +346,64 @@ namespace StudioRaming.WarudoAgentBridge
             object before = DescribeIk(c, chain);
             string createdAnchor = null;
 
-            if (p["targetPosition"] != null)
-            {
-                if (p["targetAssetId"] != null) throw new ArgumentException("Pass targetPosition or targetAssetId, not both.");
-                GameObjectAsset anchor = await IkAnchor(c, chain);
-                Vector3 position = Vector(p["targetPosition"]);
-                Quaternion rotation = p["targetRotation"] != null ? Quaternion.Euler(Vector(p["targetRotation"])) :
-                    (anchor.GameObject != null ? anchor.GameObject.transform.rotation : Quaternion.identity);
-                anchor.Transform.Position = position;
-                anchor.Transform.RotationQuaternion = rotation;
-                if (anchor.GameObject != null) anchor.Transform.ApplyAsLocalTransform(anchor.GameObject.transform);
-                anchor.BroadcastDataInput("Transform");
-                fields[prefix + "IkTarget"] = anchor.Id.ToString();
-                createdAnchor = anchor.Id.ToString();
-            }
-            else if (p["targetAssetId"] != null) fields[prefix + "IkTarget"] = p["targetAssetId"];
+            // Everything is validated before the anchor is created or moved, so a rejected call leaves the scene as it was.
+            bool anchorTarget = p["targetPosition"] != null;
+            if (anchorTarget && p["targetAssetId"] != null) throw new ArgumentException("Pass targetPosition or targetAssetId, not both.");
+            Vector3 position = anchorTarget ? Vector(p["targetPosition"]) : Vector3.zero;
+            Vector3? euler = anchorTarget && p["targetRotation"] != null ? Vector(p["targetRotation"]) : (Vector3?)null;
+            if (!anchorTarget && p["targetAssetId"] != null) fields[prefix + "IkTarget"] = p["targetAssetId"];
+            // A new target turns the chain on unless enabled says otherwise; clearing the target ("") does not.
+            bool settingTarget = anchorTarget || (p["targetAssetId"] != null && !string.IsNullOrEmpty((string)p["targetAssetId"]));
             if (p["enabled"] != null) fields[prefix + "Enabled"] = p["enabled"];
-            else if (fields.Count > 0) fields[prefix + "Enabled"] = true;
+            else if (settingTarget) fields[prefix + "Enabled"] = true;
             if (p["positionWeight"] != null) fields[prefix + "PositionWeight"] = p["positionWeight"];
             if (p["rotationWeight"] != null) fields[prefix + "RotationWeight"] = p["rotationWeight"];
             if (limb && p["bendGoalAssetId"] != null) fields[prefix + "BendGoalTarget"] = p["bendGoalAssetId"];
             if (limb && p["bendGoalWeight"] != null) fields[prefix + "BendGoalWeight"] = p["bendGoalWeight"];
             if (!limb && (p["bendGoalAssetId"] != null || p["bendGoalWeight"] != null)) throw new ArgumentException("Spine IK has no bend goal.");
-            if (fields.Count == 0) throw new ArgumentException("Nothing to change: pass enabled, a target, or weights.");
+            if (fields.Count == 0 && !anchorTarget) throw new ArgumentException("Nothing to change: pass enabled, a target, or weights.");
             foreach (var weight in new[] { "PositionWeight", "RotationWeight", "BendGoalWeight" })
             {
                 JToken value = fields[prefix + weight];
                 if (value != null && (value.Type != JTokenType.Float && value.Type != JTokenType.Integer || value.Value<float>() < 0 || value.Value<float>() > 1))
                     throw new ArgumentException(weight + " must be a number 0..1.");
             }
-            EntityPatch(c, fields, null);
+            if (anchorTarget)
+            {
+                bool created = FindIkAnchor(c, chain) == null;
+                GameObjectAsset anchor = await IkAnchor(c, chain);
+                fields[prefix + "IkTarget"] = anchor.Id.ToString();
+                createdAnchor = anchor.Id.ToString();
+                // Patch first (it validates the remaining values, such as a bend goal id), then move the anchor.
+                try { EntityPatch(c, fields, null); }
+                catch (Exception)
+                {
+                    if (created) Context.OpenedScene.RemoveAsset(anchor.Id);
+                    throw;
+                }
+                Quaternion rotation = euler.HasValue ? Quaternion.Euler(euler.Value) :
+                    (anchor.GameObject != null ? anchor.GameObject.transform.rotation : Quaternion.identity);
+                anchor.Transform.Position = position;
+                anchor.Transform.RotationQuaternion = rotation;
+                if (anchor.GameObject != null) anchor.Transform.ApplyAsLocalTransform(anchor.GameObject.transform);
+                anchor.BroadcastDataInput("Transform");
+            }
+            else EntityPatch(c, fields, null);
             await UniTask.Yield();
             return new { character = c.Name, before, after = DescribeIk(c, chain), anchorAssetId = createdAnchor, persisted = false };
         }
 
         // One reusable anchor per character and chain, so repeated calls move it instead of piling up assets.
+        static GameObjectAsset FindIkAnchor(CharacterAsset c, string chain)
+        {
+            string name = "Agent IK " + chain + " (" + c.Name + ")";
+            return Context.OpenedScene.GetAssets().Values.OfType<GameObjectAsset>().FirstOrDefault(a => a.Name == name && a.GetType().Name == "AnchorAsset");
+        }
+
         async UniTask<GameObjectAsset> IkAnchor(CharacterAsset c, string chain)
         {
             string name = "Agent IK " + chain + " (" + c.Name + ")";
-            var existing = Context.OpenedScene.GetAssets().Values.OfType<GameObjectAsset>().FirstOrDefault(a => a.Name == name && a.GetType().Name == "AnchorAsset");
+            var existing = FindIkAnchor(c, chain);
             if (existing != null) return existing;
             var anchorType = Context.AssetTypeRegistry.GetRegisteredTypes().Values.FirstOrDefault(meta => meta != null && meta.Type != null && meta.Type.Name == "AnchorAsset");
             if (anchorType == null) throw new InvalidOperationException("WARUDO has no Anchor asset type to use as an IK target.");
