@@ -16,11 +16,12 @@ Usage:
   warudo-agent-bridge status
   warudo-agent-bridge call OPERATION [JSON] [--params-file PATH | --params-stdin] [--request-id UUID]
   warudo-agent-bridge lease acquire [SECONDS] | lease release
+      Writes need the lease: acquire it, make the calls, release it. CLI calls share the owner "cli"
+      unless --owner or WARUDO_AGENT_BRIDGE_OWNER names another.
   warudo-agent-bridge tools
   warudo-agent-bridge version
 
-Common options: --home DIR (default %USERPROFILE%\\.warudo-agent-bridge), --owner ID (default "cli", shared by every CLI call)
-Writes need the lease: run "lease acquire", then the calls, then "lease release".
+Common options: --home DIR (default %USERPROFILE%\\.warudo-agent-bridge), --owner ID
 On Windows prefer --params-file or --params-stdin so shell quoting cannot change the JSON.
 `;
 
