@@ -280,7 +280,7 @@ Cursor auto-registers to `%USERPROFILE%\.cursor\mcp.json`. Other MCP apps: see [
 - **Save important scenes first.** Or ask "make a snapshot of the current state first". The bridge also saves a recovery snapshot before opening scenes, restoring snapshots, or deleting assets. It keeps old files when overwriting saved scenes.
 - **Be careful during streaming.** Changes the AI makes show up in WARUDO right away. Do a test run before a real stream.
 - **Only one AI can change WARUDO at a time.** A second AI gets a "busy" reply instead of fighting over the scene.
-- **Results are honest.** If WARUDO closes mid-operation, you get "not run" or "check state". Changes with uncertain results do not auto-retry.
+- **Results are honest.** If WARUDO closes mid-operation, you get "not run" or "check state". A change with an uncertain result is sent again only when repeating it gives the same result, such as setting a value; a change that could happen twice, such as adding an asset or pressing a key, is not.
 - **Unity script calls are off by default.** Only methods you allow in the config file can be called.
 
 ## FAQ
@@ -361,7 +361,7 @@ AI client ──stdio──> MCP server (Node) ──files──> runtime inside
 
 - **No network.** Requests and replies are files in your user folder. Nothing listens on a port.
 - **One writer at a time.** Tools that change WARUDO need a short write lease. The MCP server takes it for you; a second agent gets a clear "busy" reply instead of fighting over the scene.
-- **Honest results.** A request is claimed before it runs. If WARUDO closes or reloads the bridge, the reply says `NOT_EXECUTED` (safe to send again) or `UNKNOWN` (check state). Reads and absolute-value writes retry once across a reload on their own.
+- **Honest results.** A request is claimed before it runs. If WARUDO closes or reloads the bridge, the reply says `NOT_EXECUTED` (safe to send again), or `UNKNOWN` or `INTERRUPTED` (it may have run: check state). Reads and absolute-value writes retry once across a reload on their own.
 - **Undo paths.** Opening a scene, restoring a snapshot, and deleting an asset save a recovery snapshot first. Overwriting a saved scene keeps the old file.
 
 ### Character pose
