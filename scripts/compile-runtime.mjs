@@ -27,16 +27,25 @@ function findCsc() {
   return sdks[sdks.length - 1];
 }
 
-// Managed assemblies only: native plugins in the folder have no PE "MZ" header.
+// Managed assemblies only. A native DLL has the same "MZ" PE header but no CLI header (data directory 14),
+// and csc rejects it with CS0009, failing the whole check.
+function isManagedAssembly(file) {
+  const header = Buffer.alloc(4096);
+  const fd = fs.openSync(file, 'r');
+  let size;
+  try { size = fs.readSync(fd, header, 0, header.length, 0); } finally { fs.closeSync(fd); }
+  if (size < 64 || header.toString('latin1', 0, 2) !== 'MZ') return false;
+  const pe = header.readUInt32LE(0x3c);
+  if (pe + 24 + 240 > size || header.toString('latin1', pe, pe + 4) !== 'PE\0\0') return false;
+  const optional = pe + 24;
+  const directories = optional + (header.readUInt16LE(optional) === 0x20b ? 112 : 96);
+  return header.readUInt32LE(directories + 14 * 8) !== 0;
+}
+
 const references = fs.readdirSync(layout.managed)
   .filter((name) => name.endsWith('.dll'))
   .map((name) => path.join(layout.managed, name))
-  .filter((file) => {
-    const header = Buffer.alloc(2);
-    const fd = fs.openSync(file, 'r');
-    try { fs.readSync(fd, header, 0, 2, 0); } finally { fs.closeSync(fd); }
-    return header.toString('latin1') === 'MZ';
-  });
+  .filter(isManagedAssembly);
 
 const csc = findCsc();
 
@@ -44,19 +53,24 @@ function compile(label, sources) {
   const out = path.join(os.tmpdir(), `warudo-agent-bridge-check-${process.pid}.dll`);
   const rsp = path.join(os.tmpdir(), `warudo-agent-bridge-check-${process.pid}.rsp`);
   fs.writeFileSync(rsp, [
-    '/nologo', '/preferreduilang:en-US', '/noconfig', '/nostdlib+', '/target:library', '/langversion:9.0', '/warn:4', '/nowarn:1701,1702',
+    '/nologo', '/preferreduilang:en-US', '/nostdlib+', '/target:library', '/langversion:9.0', '/warn:4', '/nowarn:1701,1702',
     '/define:UNITY_2021_3_OR_NEWER', `/out:"${out}"`,
     ...references.map((file) => `/r:"${file}"`),
     ...sources.map((file) => `"${file}"`),
   ].join('\n'));
   const started = Date.now();
-  const result = spawnSync('dotnet', ['exec', csc, `@${rsp}`], { encoding: 'utf8' });
+  // /noconfig only counts on the command line; inside the response file csc ignores it (warning CS2023).
+  const result = spawnSync('dotnet', ['exec', csc, '/noconfig', `@${rsp}`], { encoding: 'utf8' });
   fs.rmSync(rsp, { force: true });
   fs.rmSync(out, { force: true });
   const lines = `${result.stdout}${result.stderr}`.split(/\r?\n/).filter((line) => line.trim());
-  const errors = lines.filter((line) => / error /.test(line));
-  const warnings = lines.filter((line) => / warning /.test(line) && !/CS1701|CS1702|CS8019/.test(line));
-  for (const line of [...errors, ...warnings]) console.log(line.replace(root + path.sep, ''));
+  // A source diagnostic reads "file(1,2): error CS0103: ..."; a command-line one starts the line
+  // ("error CS0006: Metadata file ... could not be found", CS0009 for a native image, CS2001 for a missing source).
+  const errors = lines.filter((line) => /(^|\s)error [A-Z]+\d+/.test(line));
+  const warnings = lines.filter((line) => /(^|\s)warning [A-Z]+\d+/.test(line) && !/CS1701|CS1702|CS8019/.test(line));
+  // A failure with no diagnostic in that form still shows what csc printed instead of a bare "0 errors".
+  const shown = result.status !== 0 && errors.length === 0 ? lines : [...errors, ...warnings];
+  for (const line of shown) console.log(line.replace(root + path.sep, ''));
   console.log(`${result.status === 0 ? 'OK' : 'FAILED'} ${label}: ${sources.length} file(s), ${errors.length} errors, ${warnings.length} warnings, ${Date.now() - started} ms`);
   return result.status === 0;
 }
