@@ -7,6 +7,7 @@ import { parseLibraryFolders, findWarudo, warudoLayout } from '../src/warudo-loc
 import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer } from '../src/clients.mjs';
 import { installRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wab-install-'));
 
@@ -34,7 +35,7 @@ test('WARUDO is found in a secondary Steam library and from any of its folders',
   assert.equal(warudoLayout(playground).root, root);
   assert.equal(warudoLayout(path.dirname(playground)).root, root);
   assert.equal(warudoLayout(path.join(base, 'nothing')), null);
-  fs.rmSync(base, { recursive: true, force: true });
+  removeTemp(base);
 });
 
 test('Codex registration replaces both 0.1 spellings and leaves other settings byte-identical', () => {
@@ -141,7 +142,7 @@ test('runtime install moves a 0.1 copy to backups and reports foreign copies wit
   assert.equal(runtimeVersionOf(path.join(layout.playground, PLAYGROUND_FOLDER)), VERSION);
   // Nothing is parked inside Playground; staging lives beside StreamingAssets.
   assert.deepEqual(fs.readdirSync(layout.playground).sort(), ['MyStuff', PLAYGROUND_FOLDER, 'Unrelated.cs'].sort());
-  fs.rmSync(base, { recursive: true, force: true });
+  removeTemp(base);
 });
 
 test('reinstalling an unchanged runtime touches no file in Playground', () => {
@@ -154,5 +155,5 @@ test('reinstalling an unchanged runtime touches no file in Playground', () => {
   assert.equal(again.changed, false);
   assert.equal(fs.statSync(file).mtimeMs, before);
   assert.equal(fs.existsSync(path.join(base, 'b2')), false, 'no backup when nothing changed');
-  fs.rmSync(base, { recursive: true, force: true });
+  removeTemp(base);
 });
