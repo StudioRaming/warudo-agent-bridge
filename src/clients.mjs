@@ -31,7 +31,9 @@ export function writeAtomic(file, text) {
     fs.writeFileSync(temp, text, 'utf8');
     fs.renameSync(temp, target);
   } catch (error) {
-    fs.rmSync(temp, { force: true });
+    // unlinkSync, not fs.rmSync: on Windows, Node 24.11's rmSync ends the process for a path with CJK letters,
+    // and client configs sit under the user's profile, whose name is often Korean or Japanese.
+    try { fs.unlinkSync(temp); } catch { /* never written, or already gone */ }
     throw error;
   }
 }
