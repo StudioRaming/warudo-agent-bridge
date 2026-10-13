@@ -229,7 +229,7 @@ Open a new agent session and ask it to call warudo_status. Check anything odd wi
 - インストール結果に `claude-desktop` がなかったなら：アプリを1回実行した後、PowerShellで下を実行してください。
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
 ```
 
 ### Claude Code
@@ -245,7 +245,7 @@ npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desk
 - インストール結果に `codex` がなかったなら：
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients codex
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients codex
 ```
 
 ### ChatGPT
@@ -314,15 +314,16 @@ Cursor は `%USERPROFILE%\.cursor\mcp.json` に自動登録されます。他の
 | --- | --- |
 | AIが「ブリッジが落ちている」「接続できない」と言う | WARUDOを起動して30秒待った後、もう一度お願いしてください。それでもダメなら、下の `doctor` を実行してみてください。 |
 | AIアプリにツールが見えない | AIアプリをトレイアイコンまで完全に終了してから再度起動して、**新しい会話**を開いてください。インストール結果にそのアプリ名がなかったなら[AIアプリに接続する](#aiアプリに接続する)のコマンドを実行してください。 |
-| `用語 'npx' は ... 認識されません` (または `'node'`) | Node.js をインストール直後なら、PowerShell ウィンドウを閉じて新しく開いた後、再度実行してください。 |
-| `runtime: warudo-not-found` | Steamライブラリが他の場所にある場合です。`Warudo.exe` があるフォルダを教えてください： `npx --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
+| `用語 'npx.cmd' は ... 認識されません` (または `'node'`) | Node.js をインストール直後なら、PowerShell ウィンドウを閉じて新しく開いた後、再度実行してください。 |
+| `このシステムではスクリプトの実行が無効になっているため、ファイル ... npx.ps1 を読み込むことができません` | PowerShell が既定の設定で `npx` をブロックしています。`npx` の代わりに `npx.cmd` と入力してください（このガイドのコマンドはすでにそうなっています）。 |
+| `runtime: warudo-not-found` | Steamライブラリが他の場所にある場合です。`Warudo.exe` があるフォルダを教えてください： `npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
 | `runtime: NOT installed yet` | 古いバージョンのファイルが多いため、WARUDOの起動中は置き換えませんでした。WARUDOを閉じてインストールを再度実行してください。 |
 | Codex でキャプチャ中にタイムアウト | インストールを再度実行すると `tool_timeout_sec = 180` が入ります。 |
 
 状態を一度にチェックするには：
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest doctor
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest doctor
 ```
 
 `FAIL` の行が原因です（`INFO` の行は参考情報なので問題ではありません）。解決しなければその結果を貼り付けて[イシュー](https://github.com/StudioRaming/warudo-agent-bridge/issues)として報告してください。
@@ -385,18 +386,18 @@ AI クライアント ──stdio──> MCP サーバー (Node) ──ファイ
 
 AIクライアントなしでも同じ機能を使えます。
 
-```bash
-npx @studioraming/warudo-agent-bridge status
-npx @studioraming/warudo-agent-bridge call scene.get
-npx @studioraming/warudo-agent-bridge tools
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge status
+npx.cmd @studioraming/warudo-agent-bridge call scene.get
+npx.cmd @studioraming/warudo-agent-bridge tools
 ```
 
 インストール後は `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd` が同じコマンドラインのショートカットです。
 
 ### アンインストール
 
-```bash
-npx @studioraming/warudo-agent-bridge uninstall
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge uninstall
 ```
 
 WARUDO Playground からランタイムを外して（完全に取り外すにはWARUDO再起動）、クライアントのMCP項目をバックアップと一緒に削除します。`--purge` を付けたら `backups` フォルダだけ残して `%USERPROFILE%\.warudo-agent-bridge` も削除します。
