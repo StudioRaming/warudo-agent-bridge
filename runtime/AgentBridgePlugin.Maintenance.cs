@@ -126,20 +126,20 @@ namespace StudioRaming.WarudoAgentBridge
             // scene nor any saved scene is an orphan (Character.cs keeps it on purpose when a character
             // is deleted). Any read error means no orphan is reported at all, and no preview is deleted
             // either: a scene that could not be read may still use one. A missing Scenes folder is not a
-            // read error, since then there is nothing to protect.
+            // read error, since then there is nothing to protect. Bridge snapshots protect previews too (below).
             bool wantPreviews = !string.IsNullOrEmpty(plan.AnimationsDir);
             var remaining = new HashSet<Guid>(plan.PoseSnapshot.Keys);
             remaining.ExceptWith(plan.OpenSceneIds);
             bool wantOrphans = plan.OpenSceneKnown && remaining.Count > 0 && !string.IsNullOrEmpty(plan.ScenesDir);
             bool scanned = true;
-            bool sceneReadFailed = false;
+            bool referenceReadFailed = false;
             if ((wantPreviews || wantOrphans) && !string.IsNullOrEmpty(plan.ScenesDir))
             {
                 FileInfo[] sceneFiles = new FileInfo[0];
                 // AllDirectories: saved scenes may be filed in subfolders. A locked subfolder throws here.
                 try { if (Directory.Exists(plan.ScenesDir)) sceneFiles = new DirectoryInfo(plan.ScenesDir).GetFiles("*.json", SearchOption.AllDirectories); else scanned = false; }
-                catch (IOException) { scanned = false; sceneReadFailed = true; }
-                catch (UnauthorizedAccessException) { scanned = false; sceneReadFailed = true; }
+                catch (IOException) { scanned = false; referenceReadFailed = true; }
+                catch (UnauthorizedAccessException) { scanned = false; referenceReadFailed = true; }
                 foreach (FileInfo scene in sceneFiles)
                 {
                     try
@@ -151,14 +151,24 @@ namespace StudioRaming.WarudoAgentBridge
                         if (remaining.Count > 0)
                             remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
                     }
-                    catch (IOException) { scanned = false; sceneReadFailed = true; }
-                    catch (UnauthorizedAccessException) { scanned = false; sceneReadFailed = true; }
+                    catch (IOException) { scanned = false; referenceReadFailed = true; }
+                    catch (UnauthorizedAccessException) { scanned = false; referenceReadFailed = true; }
                 }
             }
+            // Preview files past PosePreviewHours that no saved scene protects. A bridge snapshot can
+            // still name one of them, so the snapshot pass below checks these candidates too.
+            var previewCandidates = new List<FileInfo>();
+            if (wantPreviews && !referenceReadFailed)
+                previewCandidates = Files(plan.AnimationsDir, PosePreviewPrefix + "*")
+                    .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.PosePreviewHours)).ToList();
+            bool OrphansPending() { return wantOrphans && scanned && remaining.Count > 0; }
+            bool PreviewsPending() { return previewCandidates.Any(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName)))); }
+
             // A character that only exists in a bridge scene snapshot (before-open, before-restore) can
-            // come back through scene.restore, so snapshot bodies count as references too. They are
-            // large, so they are read only while candidates remain.
-            if (wantOrphans && scanned && remaining.Count > 0)
+            // come back through scene.restore, so snapshot bodies count as references too, and a snapshot
+            // can name a preview slot as a character's idle. They are large, so one pass reads them only
+            // while an orphan id or a preview candidate still needs a reference, and stops once neither does.
+            if (!referenceReadFailed && (OrphansPending() || PreviewsPending()))
             {
                 string snapshots = Path.Combine(plan.Root, "snapshots");
                 try
@@ -168,12 +178,15 @@ namespace StudioRaming.WarudoAgentBridge
                         {
                             if (snapshot.Name.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase) || snapshot.Name.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase)) continue;
                             string text = File.ReadAllText(snapshot.FullName);
+                            if (wantPreviews)
+                                foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(text))
+                                    plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
                             remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
-                            if (remaining.Count == 0) break;
+                            if (!OrphansPending() && !PreviewsPending()) break;
                         }
                 }
-                catch (IOException) { scanned = false; }
-                catch (UnauthorizedAccessException) { scanned = false; }
+                catch (IOException) { scanned = false; referenceReadFailed = true; }
+                catch (UnauthorizedAccessException) { scanned = false; referenceReadFailed = true; }
             }
             var orphans = new List<string>();
             if (wantOrphans && scanned)
@@ -187,8 +200,8 @@ namespace StudioRaming.WarudoAgentBridge
                 }
             }
             report["orphanPoseStates"] = orphans;
-            if (wantPreviews && sceneReadFailed)
-                report["posePreviews"] = new { skipped = "SCENE_SCAN_FAILED: a saved scene could not be read, so no preview was deleted" };
+            if (wantPreviews && referenceReadFailed)
+                report["posePreviews"] = new { skipped = "REFERENCE_SCAN_FAILED: a saved scene or bridge snapshot could not be read, so no preview was deleted" };
             else if (wantPreviews)
                 report["posePreviews"] = Delete(plan, Files(plan.AnimationsDir, PosePreviewPrefix + "*")
                     .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.PosePreviewHours)));

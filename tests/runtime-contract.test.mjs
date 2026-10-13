@@ -42,9 +42,21 @@ test("every saved-scene listing in Maintenance.cs includes subfolders", () => {
   for (const line of lines) assert.match(line, /SearchOption\.AllDirectories/, line.trim());
 });
 
-// A scene that could not be read may still use a preview, so no preview is deleted in that case.
-test("a failed saved-scene read skips preview deletion", () => {
-  assert.match(maintenance, /if \(wantPreviews && sceneReadFailed\)\s*\n\s*report\["posePreviews"\] = new \{ skipped = /);
-  assert.match(maintenance, /catch \(IOException\) \{ scanned = false; sceneReadFailed = true; \}/);
-  assert.match(maintenance, /catch \(UnauthorizedAccessException\) \{ scanned = false; sceneReadFailed = true; \}/);
+// Snapshots are taken before scene.open and scene.restore, so a snapshot can still name a preview slot
+// as a character's idle. Its body must protect that slot, or cleanup deletes a file a restore brings back.
+test("the snapshot-body loop protects preview slots as well as character ids", () => {
+  const listing = maintenance.indexOf('new DirectoryInfo(snapshots).GetFiles("*.json")');
+  assert.ok(listing >= 0, "snapshot listing not found in Maintenance.cs");
+  const loopEnd = maintenance.indexOf("catch (IOException)", listing);
+  assert.ok(loopEnd > listing, "snapshot loop end not found in Maintenance.cs");
+  const loop = maintenance.slice(listing, loopEnd);
+  assert.match(loop, /PosePreviewReference\.Matches/);
+  assert.match(loop, /plan\.Protected\.Add/);
+});
+
+// A scene or snapshot that could not be read may still use a preview, so no preview is deleted in that case.
+test("a failed saved-scene or snapshot read skips preview deletion", () => {
+  assert.match(maintenance, /if \(wantPreviews && referenceReadFailed\)\s*\n\s*report\["posePreviews"\] = new \{ skipped = "REFERENCE_SCAN_FAILED: a saved scene or bridge snapshot/);
+  assert.match(maintenance, /catch \(IOException\) \{ scanned = false; referenceReadFailed = true; \}/);
+  assert.match(maintenance, /catch \(UnauthorizedAccessException\) \{ scanned = false; referenceReadFailed = true; \}/);
 });
