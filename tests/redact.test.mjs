@@ -46,6 +46,10 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
     ["password='it\\'s PASS10'", ['PASS10']],
     // JSON inside a JSON string: the key closes with \" and the value is \"...\" (left whole before the fix).
     ['{"body":"{\\"password\\":\\"HUNTER12 PART13\\"}"}', ['HUNTER12', 'PART13']],
+    // A quote inside that password is \\\" there, and the value went on to the first \", leaving the rest.
+    ['{"body":"{\\"password\\":\\"HUNTER14\\\\\\"PART15\\"}"}', ['HUNTER14', 'PART15']],
+    // A password ending in a backslash: \\\\ then the closing \", so the next field stays.
+    ['{"body":"{\\"password\\":\\"PASS16\\\\\\\\\\",\\"name\\":\\"Miku\\"}"}', ['PASS16']],
     ['{"secret": "SECRET11\\\\", "name": "Miku"}', ['SECRET11']],
   ];
   const plain = ['Loaded character Miku in 2.3 s', 'tokenizer ready'];
@@ -56,4 +60,6 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
   });
   assert.deepEqual(out.slice(cases.length), plain, 'text without a secret is unchanged');
   assert.ok(out[cases.length - 1].endsWith(', "name": "Miku"}'), `an escaped backslash ends the value at its quote: ${out[cases.length - 1]}`);
+  const nested = cases.findIndex(([message]) => message.includes('PASS16'));
+  assert.ok(out[nested].endsWith(',\\"name\\":\\"Miku\\"}"}'), `an escaped backslash ends a nested value at its quote: ${out[nested]}`);
 });
