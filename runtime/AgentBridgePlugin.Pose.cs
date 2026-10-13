@@ -171,7 +171,7 @@ namespace StudioRaming.WarudoAgentBridge
         {
             var pose = new HumanPose();
             using (var handler = PoseHandler(c)) handler.GetHumanPose(ref pose);
-            string query =((string)p["query"] ?? "").Trim();
+            string query = ((string)p["query"] ?? "").Trim();
             var muscles = Enumerable.Range(0, HumanTrait.MuscleCount)
                 .Where(i => query.Length == 0 || HumanTrait.MuscleName[i].IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
                 .Select(i => new

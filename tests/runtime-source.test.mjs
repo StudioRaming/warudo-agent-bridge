@@ -45,7 +45,7 @@ test('runtime error codes are not wrapped around an inner exception', () => {
   // PARTIAL_ROLLBACK (with before= and rollbackFailures=) reached the client as the bare WARUDO error.
   const coded = [];
   for (const { name, text } of files) {
-    for (const match of text.matchAll(/throw new \w*Exception\(/g)) {
+    for (const match of text.matchAll(/throw new [\w.]*Exception\(/g)) {
       const args = callArguments(text, match.index + match[0].length - 1);
       if (!/"[A-Z][A-Z0-9_]+: /.test(args[0])) continue;
       coded.push(args);
