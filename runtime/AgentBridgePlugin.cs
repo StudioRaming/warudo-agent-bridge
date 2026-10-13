@@ -271,7 +271,12 @@ namespace StudioRaming.WarudoAgentBridge
                 {
                     long after = (long?)p["after"] ?? 0;
                     int limit = Mathf.Clamp((int?)p["limit"] ?? 50, 1, 500);
-                    lock (logLock) return new { cursor = logSequence, entries = logs.Where(l => (long)l["sequence"] > after).Take(limit).ToArray() };
+                    lock (logLock)
+                    {
+                        var entries = logs.Where(l => (long)l["sequence"] > after).Take(limit).ToArray();
+                        // When limit cut the list short, continue from the last entry returned, not the newest one.
+                        return new { cursor = entries.Length == limit ? (long)entries[entries.Length - 1]["sequence"] : logSequence, entries };
+                    }
                 }
                 case "scene.list":
                 case "scene.get":
@@ -358,12 +363,18 @@ namespace StudioRaming.WarudoAgentBridge
             return true;
         }
 
-        static readonly Regex SecretValue = new Regex(@"(?i)\b(token|password|passwd|secret|authorization|cookie|credential|api[_-]?key)(\s*[:=]\s*)(""[^""]*""|'[^']*'|\S+)", RegexOptions.Compiled);
+        // The key may end a longer name (access_token, client_secret) and may be quoted ("token": "...").
+        static readonly Regex SecretValue = new Regex(@"(?i)(?<![a-z0-9])(token|password|passwd|secret|credential|api[_-]?key)([""']?\s*[:=]\s*)(""[^""]*""|'[^']*'|\S+)", RegexOptions.Compiled);
+        // Authorization and cookie values hold several words or pairs (Bearer x, a=1; b=2), so the rest of the line goes.
+        static readonly Regex HeaderValue = new Regex(@"(?i)(?<![a-z0-9])(authorization|cookie)([""']?\s*[:=]\s*)[^\r\n]*", RegexOptions.Compiled);
         static readonly Regex BearerValue = new Regex(@"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+", RegexOptions.Compiled);
 
         static string Redact(string message)
         {
-            return BearerValue.Replace(SecretValue.Replace(message ?? "", "$1$2REDACTED"), "Bearer REDACTED");
+            // Bearer first: replacing "Authorization: Bearer" by key alone would hide the word Bearer and keep the token.
+            string text = BearerValue.Replace(message ?? "", "Bearer REDACTED");
+            text = HeaderValue.Replace(text, "$1$2REDACTED");
+            return SecretValue.Replace(text, "$1$2REDACTED");
         }
 
         void ReceiveLog(string message, string trace, LogType kind)
