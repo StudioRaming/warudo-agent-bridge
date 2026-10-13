@@ -7,6 +7,7 @@
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
+- `warudo_camera_restore` accepts any field of view WARUDO's camera can hold (0.1..179). It used `warudo_camera_zoom`'s 10..120, so a field of view the user had set outside that range was read by `warudo_camera_get` but could not be restored.
 
 ## 0.2.0 - 2026-09-28
 

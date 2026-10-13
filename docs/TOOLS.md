@@ -657,7 +657,7 @@ Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operatio
 | `mode` | string | yes |  |
 | `position` | [x, y, z] | yes |  |
 | `rotation` | [x, y, z] | yes |  |
-| `fieldOfView` | number |  | (10..120) |
+| `fieldOfView` | number |  | (0.1..179) |
 | `orbitRotation` | number[] |  |  |
 | `orbitOffset` | [x, y, z] |  |  |
 
