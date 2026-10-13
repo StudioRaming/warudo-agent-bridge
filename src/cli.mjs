@@ -96,7 +96,7 @@ function printInstallReport(report, options) {
   }
   for (const client of report.clients) {
     print(`  ${client.client.padEnd(15)} ${client.status}${client.detail ? ` (${client.detail})` : ''}${client.note ? ` ${client.note}` : ''}`);
-    if (client.status === 'manual' && client.command) print(`      run: ${client.command}`);
+    if ((client.status === 'manual' || client.status === 'failed') && client.command) print(`      run: ${client.command}`);
   }
   if (!report.clients.length && options.clients !== 'none') print('  no MCP client found. Add this server to your client manually:\n' + report.manual.json);
   if (runtime.status === 'installed') print('\nNext: start WARUDO. A running WARUDO loads the new bridge by itself once Playground recompiles (up to about 30 seconds).');
@@ -140,9 +140,15 @@ export async function main(argv = process.argv.slice(2)) {
         return 1;
       }
     }
-    case 'uninstall':
-      print(uninstall(options));
-      return 0;
+    case 'uninstall': {
+      try {
+        print(uninstall(options));
+        return 0;
+      } catch (error) {
+        process.stderr.write(`uninstall failed: ${error.message}\n`);
+        return 1;
+      }
+    }
     case 'doctor': {
       const result = await doctor(options);
       for (const check of result.checks) print(`${check.ok === true ? 'OK  ' : check.ok === false ? 'FAIL' : 'INFO'} ${check.name.padEnd(22)} ${check.detail}`);

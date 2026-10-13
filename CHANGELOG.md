@@ -6,6 +6,9 @@
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
+- An absolute-value write that is retried after an unknown outcome (the bridge reloaded mid-run) marks its reply `retriedAfterUnknown` with a `beforeNote`: the first attempt may already have applied the change, so `before` can show the new values.
+- Re-registering with Claude Code keeps the previous `claude mcp get` output in the backup folder before removing the entry, and a failed `claude mcp add` now prints the command to run instead of leaving the bridge unregistered without a trace.
+- `uninstall` reports a bad option such as an unknown client as an error (exit code 1) instead of crashing, and `--purge` no longer fails when the home folder was never created.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
 
 ## 0.2.0 - 2026-09-28
