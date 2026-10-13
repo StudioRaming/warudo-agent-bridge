@@ -472,7 +472,7 @@ Kind: `read` (read-only). Runtime operation: `character.ik.get`.
 
 ### warudo_character_ik_set
 
-Configure one IK chain. targetPosition (world) creates or moves an anchor named "Agent IK <chain>" and targets it; targetAssetId targets an existing asset. Weights are 0..1.
+Configure one IK chain. targetPosition (world) creates or moves an anchor named "Agent IK &lt;chain>" and targets it; targetAssetId targets an existing asset. Weights are 0..1.
 
 Kind: `write` (changes WARUDO). Runtime operation: `character.ik.set`.
 
