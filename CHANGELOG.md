@@ -6,7 +6,7 @@
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
-- Runtime logs no longer leak secrets: `Authorization: Bearer <token>` kept the token, `Cookie: a=1; b=2` kept `b=2`, and `access_token=`, `client_secret=` and quoted JSON keys (`"token": "..."`) were not redacted at all.
+- Runtime logs no longer leak secrets: `Authorization: Bearer <token>` kept the token, `Cookie: a=1; b=2` kept `b=2`, and `access_token=`, `accessToken=`, `client_secret=` and quoted JSON keys (`"token": "..."`) were not redacted at all.
 - `warudo_runtime_logs` returns as `cursor` the last entry it returned when `limit` cut the list short, so reading on from `cursor` no longer skips entries.
 - The copy of a saved scene that `warudo_scene_save_as` overwrites is named after its recovery snapshot and dated now; it kept the old scene's date under its own id, so cleanup could delete it first.
 - `retention.evidenceMaxFiles` and `retention.snapshotsKeep` must be counts from 1 to 1000000; a value such as 0.5 became 0 and made cleanup delete every evidence file.

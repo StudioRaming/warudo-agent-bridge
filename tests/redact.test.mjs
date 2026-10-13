@@ -40,6 +40,7 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
     ['GET https://example.test/cb?access_token=TOKEN3&state=1', ['TOKEN3']],
     ['{"token": "TOKEN4", "name": "Miku"}', ['TOKEN4']],
     ['client_secret=SECRET5 password: PASS6', ['SECRET5', 'PASS6']],
+    ['refresh accessToken=TOKEN7 apiKey: KEY8', ['TOKEN7', 'KEY8']],
   ];
   const plain = ['Loaded character Miku in 2.3 s', 'tokenizer ready'];
   const out = redact([...cases.map(([message]) => message), ...plain]);
