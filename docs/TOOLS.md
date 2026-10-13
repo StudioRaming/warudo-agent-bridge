@@ -254,7 +254,7 @@ Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operatio
 
 ### warudo_asset_transform
 
-Set an asset position, rotation (euler degrees) and/or scale in world or local space. All values are validated before any is applied.
+Set an asset position and/or rotation (euler degrees) in world (default) or local space, and/or its scale, which is always local. warudo_asset_get and the before/after values report local position, rotation and scale (plus worldPosition): send them back with space=local, or an asset attached to a bone or another asset lands in the wrong place. All values are validated before any is applied.
 
 Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operation: `asset.transform`.
 
