@@ -408,7 +408,7 @@ Kind: `write` (changes WARUDO). Runtime operation: `character.animation`.
 
 ### warudo_character_pose_get
 
-Read the character's current humanoid pose: all 95 Unity muscles (name, value, degree range), body height/rotation, and optional bone rotations. Use it before posing from a reference image.
+Read the character's current humanoid pose: all 95 Unity muscles (name, value, degree range), bodyHeight, bodyRotation (the hips relative to the character, as warudo_character_pose_set takes it), and optional bone rotations. Use it before posing from a reference image.
 
 Kind: `read` (read-only). Runtime operation: `character.pose.get`.
 
