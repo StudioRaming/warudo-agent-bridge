@@ -44,6 +44,8 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
     // Before the fix a quoted value ended at the escaped quote, so the rest of the password stayed.
     ['{"password":"prefix\\"LEAKED9"}', ['LEAKED9']],
     ["password='it\\'s PASS10'", ['PASS10']],
+    // JSON inside a JSON string: the key closes with \" and the value is \"...\" (left whole before the fix).
+    ['{"body":"{\\"password\\":\\"HUNTER12 PART13\\"}"}', ['HUNTER12', 'PART13']],
     ['{"secret": "SECRET11\\\\", "name": "Miku"}', ['SECRET11']],
   ];
   const plain = ['Loaded character Miku in 2.3 s', 'tokenizer ready'];
