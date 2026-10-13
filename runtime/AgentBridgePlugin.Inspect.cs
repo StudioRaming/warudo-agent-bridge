@@ -164,7 +164,7 @@ namespace StudioRaming.WarudoAgentBridge
             }
             if (value is Rect) { var r = (Rect)value; return JObject.FromObject(new { x = r.x, y = r.y, width = r.width, height = r.height }); }
             if (value is LayerMask) return new JValue(((LayerMask)value).value);
-            if (value is string) { string s = (string)value; return Sensitive(s) ? new JValue("REDACTED") : new JValue(s.Length > 1024 ? s.Substring(0, 1024) : s); }
+            if (value is string) { string s = (string)value; return Sensitive(s) ? new JValue(Redacted) : new JValue(s.Length > MaxStringChars ? s.Substring(0, MaxStringChars) + TruncatedMarker : s); }
             if (value.GetType().IsPrimitive || value is decimal) return JToken.FromObject(value);
             if (value.GetType().IsEnum) return new JValue(value.ToString());
             var list = value as IList;
