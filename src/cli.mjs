@@ -20,7 +20,9 @@ Usage:
   warudo-agent-bridge version
 
 Common options: --home DIR (default %USERPROFILE%\\.warudo-agent-bridge), --owner ID
-On Windows prefer --params-file or --params-stdin so shell quoting cannot change the JSON.
+On Windows prefer --params-file (UTF-8 or UTF-16) or --params-stdin so shell quoting cannot change the JSON.
+Windows PowerShell 5.1 pipes Korean, Japanese and other non-ASCII text to --params-stdin as "?";
+run $OutputEncoding = [Text.UTF8Encoding]::new($false) first, or use --params-file.
 `;
 
 const VALUE_OPTIONS = new Set(['--home', '--root', '--owner', '--request-id', '--timeout-ms', '--params-file', '--warudo', '--clients']);
@@ -59,11 +61,23 @@ export function parseArgs(argv) {
 
 const print = (value) => process.stdout.write(`${typeof value === 'string' ? value : JSON.stringify(value, null, 2)}\n`);
 
+// Params text from --params-file or --params-stdin. A UTF-16 file (Windows PowerShell 5.1 Out-File) is read by
+// its BOM; anything else must be UTF-8, so a file in the ANSI code page (5.1 Set-Content) fails here instead of
+// turning Korean or Japanese into U+FFFD characters that the call would then write into WARUDO.
+export function decodeParams(bytes) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('params are not UTF-8 text. Save the file as UTF-8 (Windows PowerShell 5.1: Set-Content -Encoding UTF8).');
+  }
+}
+
 async function readStdin() {
-  let value = '';
-  process.stdin.setEncoding('utf8');
-  for await (const chunk of process.stdin) value += chunk;
-  return value;
+  const chunks = [];
+  for await (const chunk of process.stdin) chunks.push(chunk);
+  return decodeParams(Buffer.concat(chunks));
 }
 
 async function callOperation(operation, params, options) {
@@ -161,7 +175,7 @@ export async function main(argv = process.argv.slice(2)) {
       let params = {};
       try {
         if (options.paramsFile && options.paramsStdin) throw new Error('Choose only one of --params-file or --params-stdin.');
-        const raw = options.paramsFile ? await fs.readFile(options.paramsFile, 'utf8') : options.paramsStdin ? await readStdin() : positional[2];
+        const raw = options.paramsFile ? decodeParams(await fs.readFile(options.paramsFile)) : options.paramsStdin ? await readStdin() : positional[2];
         if (raw !== undefined) params = JSON.parse(raw.replace(/^﻿/, ''));
       } catch (error) {
         print({ ok: false, error: { code: 'INVALID_JSON', message: error.message } });

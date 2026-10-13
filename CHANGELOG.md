@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Fixed
+- CLI `call --params-file` / `--params-stdin`: a file in the ANSI code page (Windows PowerShell 5.1 `Set-Content` on a Korean or Japanese PC) is rejected instead of writing its non-ASCII text into WARUDO as U+FFFD, and UTF-16 files (5.1 `Out-File`) are read. The help notes that 5.1 pipes non-ASCII text to `--params-stdin` as `?` unless `$OutputEncoding` is UTF-8.
+- Install and uninstall no longer leave an empty `Warudo_Data\.warudo-agent-bridge-staging` folder in the WARUDO install folder; the next install or uninstall also removes the one earlier versions left.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.

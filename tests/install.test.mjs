@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { parseLibraryFolders, findWarudo, warudoLayout } from '../src/warudo-locate.mjs';
 import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer } from '../src/clients.mjs';
-import { installRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
+import { installRuntime, removeRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wab-install-'));
@@ -155,4 +155,16 @@ test('reinstalling an unchanged runtime touches no file in Playground', () => {
   assert.equal(fs.statSync(file).mtimeMs, before);
   assert.equal(fs.existsSync(path.join(base, 'b2')), false, 'no backup when nothing changed');
   fs.rmSync(base, { recursive: true, force: true });
+});
+
+test('install and uninstall leave no staging folder in the WARUDO install folder', async () => {
+  const base = temp();
+  const layout = warudoLayout(fakeWarudo(base));
+  const staging = path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+  installRuntime(layout, { backupRoot: path.join(base, 'b1') });
+  assert.equal(fs.existsSync(staging), false, 'after install');
+  fs.mkdirSync(staging); // the empty folder 0.2.0 and earlier left behind
+  assert.ok(removeRuntime(layout, path.join(base, 'b2')));
+  assert.equal(fs.existsSync(staging), false, 'after uninstall');
+  await fs.promises.rm(base, { recursive: true, force: true });
 });
