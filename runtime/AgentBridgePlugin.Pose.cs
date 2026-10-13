@@ -113,6 +113,8 @@ namespace StudioRaming.WarudoAgentBridge
             throw new ArgumentException("Unknown muscle '" + name + "'. Read the names with warudo_character_pose_get.");
         }
 
+        // A HumanPoseHandler holds native memory and has no finalizer, so every caller disposes it (using);
+        // dropped handlers leaked on each pose get/set/save for as long as WARUDO ran.
         static HumanPoseHandler PoseHandler(CharacterAsset c)
         {
             Animator animator = c.Animator;
@@ -167,10 +169,9 @@ namespace StudioRaming.WarudoAgentBridge
 
         object PoseGet(CharacterAsset c, JObject p, PoseState state)
         {
-            var handler = PoseHandler(c);
             var pose = new HumanPose();
-            handler.GetHumanPose(ref pose);
-            string query = ((string)p["query"] ?? "").Trim();
+            using (var handler = PoseHandler(c)) handler.GetHumanPose(ref pose);
+            string query =((string)p["query"] ?? "").Trim();
             var muscles = Enumerable.Range(0, HumanTrait.MuscleCount)
                 .Where(i => query.Length == 0 || HumanTrait.MuscleName[i].IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
                 .Select(i => new
@@ -206,7 +207,11 @@ namespace StudioRaming.WarudoAgentBridge
 
         async UniTask<object> PoseSet(CharacterAsset c, JObject p, PoseState state)
         {
-            var handler = PoseHandler(c);
+            using (var handler = PoseHandler(c)) return await PoseSet(c, p, state, handler);
+        }
+
+        async UniTask<object> PoseSet(CharacterAsset c, JObject p, PoseState state, HumanPoseHandler handler)
+        {
             var pose = new HumanPose();
             handler.GetHumanPose(ref pose);
             string baseMode = (string)p["base"] ?? "applied";
@@ -397,7 +402,11 @@ namespace StudioRaming.WarudoAgentBridge
         // the pose has closed most of the gap and stopped getting closer, and reports how far off it is.
         static async UniTask<PoseShown> WaitPoseShown(CharacterAsset c, string uri, float[] target, float timeoutSeconds)
         {
-            var handler = PoseHandler(c);
+            using (var handler = PoseHandler(c)) return await WaitPoseShown(c, handler, uri, target, timeoutSeconds);
+        }
+
+        static async UniTask<PoseShown> WaitPoseShown(CharacterAsset c, HumanPoseHandler handler, string uri, float[] target, float timeoutSeconds)
+        {
             var live = new HumanPose();
             float start = Time.realtimeSinceStartup, deadline = start + timeoutSeconds;
             float initialGap = -1, markGap = 0, markTime = start, worst = 0;
@@ -787,7 +796,7 @@ namespace StudioRaming.WarudoAgentBridge
             }
             else if (from == "live")
             {
-                PoseHandler(c).GetHumanPose(ref pose);
+                using (var handler = PoseHandler(c)) handler.GetHumanPose(ref pose);
                 pose.bodyPosition = new Vector3(0, pose.bodyPosition.y, 0);
             }
             else throw new ArgumentException("from must be applied or live.");

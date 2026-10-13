@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Fixed
+- Pose tools dispose the Unity `HumanPoseHandler` they create. It has no finalizer, so each `warudo_character_pose_get`, `warudo_character_pose_set` and `warudo_character_pose_save` (from=live) leaked native memory inside WARUDO until it restarted.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
