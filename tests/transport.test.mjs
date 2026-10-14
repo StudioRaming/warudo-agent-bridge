@@ -17,6 +17,8 @@ test('protocol 2 request is claimed, answered, and replayable by requestId', asy
     assert.equal(runtime.seen[0].owner, 'tester');
     const again = await request('scene.get', { value: 7 }, { home: runtime.home, owner: 'tester', requestId: reply.requestId, timeoutMs: 1000 });
     assert.deepEqual(again, reply);
+    // The fake claims requests every 10 ms; give a resubmitted one time to be seen before counting.
+    await new Promise((resolve) => setTimeout(resolve, 300));
     assert.equal(runtime.seen.length, 1, 'a replayed requestId must not be submitted twice');
   } finally {
     await runtime.stop();
