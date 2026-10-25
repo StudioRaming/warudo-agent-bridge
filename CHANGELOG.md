@@ -78,6 +78,7 @@
 - A string read by a get tool or returned as a patch `before` value writes back exactly. Strings read back whole up to the 2048-character write limit; a longer one reads back cut short and the write refuses it instead of cutting the text. An unset string (`null`) can be written back, and a value shown as `REDACTED` is refused instead of being written literally.
 - `warudo_asset_fields` reports an asset's `Source` as not writable, matching `warudo_asset_patch`, which sends it to `warudo_asset_source`.
 - `warudo_analysis_capture` says what its numbers measure. The contacts height is the lowest joint centre above the floor, so a foot flat on the floor reads a few cm, not 0 (the mesh height is in `floorClearance`); the floor is the character's root height; `joints` leaves out finger base and middle joints and joints behind the camera.
+- Pose preview cleanup: the saved-scene protection regex now matches the `_a`/`_b` slot names (it never did), a preview slot is no longer remembered as the idle `pose_clear` restores, preview-name checks in `pose_save` and cleanup agree on case, and pose state of characters that are in neither the open scene nor any saved scene is dropped by cleanup (the scene scan, including scenes in subfolders, runs off the main thread; listed as `orphanPoseStates`, only reported on a dry run; bridge scene snapshots count as references and protect the preview slots they name; `pose_clear` keeps the pose when the earlier idle is unknown or gone).
 
 ## 0.2.0 - 2026-09-28
 

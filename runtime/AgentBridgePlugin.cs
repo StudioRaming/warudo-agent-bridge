@@ -99,6 +99,7 @@ namespace StudioRaming.WarudoAgentBridge
             }
             PointerTick();
             LanguageTick();
+            if (!busy) ApplyOrphanPoseDrops();
             if (busy || now < nextRequest) return;
             nextRequest = now + .05f;
             string path;

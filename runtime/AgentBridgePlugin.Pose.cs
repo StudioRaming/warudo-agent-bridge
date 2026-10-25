@@ -44,7 +44,7 @@ namespace StudioRaming.WarudoAgentBridge
         {
             if (string.IsNullOrEmpty(uri) || !uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal)) return null;
             string name = uri.Substring(AnimationUriPrefix.Length);
-            if (!name.StartsWith(PosePreviewPrefix, StringComparison.Ordinal) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+            if (!name.StartsWith(PosePreviewPrefix, StringComparison.OrdinalIgnoreCase) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
             return Context.PersistentDataManager.GetFullPath("CharacterAnimations/" + name);
         }
 
@@ -155,8 +155,9 @@ namespace StudioRaming.WarudoAgentBridge
                     }
                     else if (string.IsNullOrEmpty(restore) || !AnimationExists(restore))
                     {
-                        restore = null;
-                        note = "The idle animation from before the pose is unknown or gone, so the pose keeps playing until you pick one with warudo_character_animation.";
+                        // The pose clip is still the idle and nothing replaces it, so keep the state:
+                        // cleanup protects its slot files only while the state exists.
+                        return new { character = c.Name, cleared = false, restoredIdle = (string)null, note = "The idle animation from before the pose is unknown or gone, so the pose keeps playing and its clip stays protected. Pick an idle with warudo_character_animation, then call warudo_character_pose_clear again." };
                     }
                     if (restore != null)
                     {
@@ -327,9 +328,10 @@ namespace StudioRaming.WarudoAgentBridge
             if (state == null)
             {
                 // Only remember an idle that can actually be played again (a preview clip left over
-                // from a lost pose state may already be deleted).
+                // from a lost pose state may already be deleted). A preview slot is never a real
+                // idle: pose_clear would restore it and then delete both slots.
                 string idle = c.DefaultIdleAnimation;
-                state = new PoseState { PreviousIdle = !string.IsNullOrEmpty(idle) && AnimationExists(idle) ? idle : null };
+                state = new PoseState { PreviousIdle = !string.IsNullOrEmpty(idle) && PreviewFileOf(idle) == null && AnimationExists(idle) ? idle : null };
                 poses[c.Id] = state;
             }
             string previousFile = state.AppliedFile;
@@ -811,7 +813,7 @@ namespace StudioRaming.WarudoAgentBridge
         object PoseSave(CharacterAsset c, JObject p, PoseState state)
         {
             string name = Regex.Replace(Required(p, "name").Trim(), @"[^\w\- ]", "_");
-            if (name.Length == 0 || name.Length > 80 || name.StartsWith(PosePreviewPrefix, StringComparison.Ordinal)) throw new ArgumentException("name must be 1..80 characters of letters, digits, space, - or _.");
+            if (name.Length == 0 || name.Length > 80 || name.StartsWith(PosePreviewPrefix, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("name must be 1..80 characters of letters, digits, space, - or _.");
             bool overwrite = (bool?)p["overwrite"] ?? false;
             string from = (string)p["from"] ?? "applied";
             var pose = new HumanPose();

@@ -484,7 +484,7 @@ Kind: `write` (changes WARUDO). Runtime operation: `character.pose.set`.
 
 ### warudo_character_pose_clear
 
-Stop the bridge pose and restore the idle animation the character had before the first warudo_character_pose_set.
+Stop the bridge pose and restore the idle animation the character had before the first warudo_character_pose_set. If that idle is unknown or gone, the pose is kept and nothing is restored: pick an idle with warudo_character_animation, then clear again.
 
 Kind: `write` (changes WARUDO). Runtime operation: `character.pose.clear`.
 
