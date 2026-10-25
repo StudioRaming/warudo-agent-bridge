@@ -42,6 +42,8 @@
 - A patch is applied live and saved through `PluginManager.SavePluginData`, the call the Settings tab uses (`Plugins/Data/<id>.json`). The reply reports `persisted`, the render pipeline before and after (NiloToon Enabled switches URP and Built-in), and `restartReported: false` because WARUDO exposes no restart signal for plugin settings.
 - `warudo_trigger_invoke` also presses plugin trigger buttons (`pluginId`).
 - The runtime reports the `plugin-settings` feature, so a newer MCP server can tell whether the installed runtime has these operations.
+### Added
+- `warudo_object_magica` (`object.magica`): read-only MagicaCloth2 state under an object (settings, root bones, process status, team, end-bone pose) for comparing a BoneCloth that does not move with one that does.
 
 ### Fixed
 - Runtime: an access-denied error while saving a request result (response, `commands.jsonl`, `.claimed` cleanup) no longer leaves the bridge busy forever; each step is guarded separately and busy is always released. `commands.jsonl` rotation now happens on the main thread right before an append instead of copy-then-truncate on a thread pool, so no log line is lost. The cleanup report field `commandLogRotated` is renamed `commandLogRotationScheduled` because rotation now happens on the next append. A request whose response could not be written keeps its `.claimed` file so a restart answers INTERRUPTED.

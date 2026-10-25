@@ -233,3 +233,22 @@ test('the stdio entry point speaks JSON-RPC lines', async () => {
     await runtime.stop();
   }
 });
+
+test('warudo_object_magica is a read-only tool that needs objectId and no lease', async () => {
+  const tool = TOOLS.find((t) => t.name === 'warudo_object_magica');
+  assert.equal(tool.operation, 'object.magica');
+  assert.equal(tool.needsLease, false);
+  const runtime = await startFakeRuntime({ handler: (op, params) => ({ clothCount: 0, objectId: params.objectId }) });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const listed = (await call(server, 1, 'tools/list', {})).result.tools.find((t) => t.name === 'warudo_object_magica');
+    assert.deepEqual(listed.inputSchema.required, ['objectId']);
+    assert.equal(listed.annotations.readOnlyHint, true);
+    const reply = await call(server, 2, 'tools/call', { name: 'warudo_object_magica', arguments: { objectId: 42 } });
+    assert.equal(reply.result.isError, false);
+    assert.deepEqual(JSON.parse(reply.result.content[0].text), { clothCount: 0, objectId: 42 });
+    assert.deepEqual(runtime.seen.map((r) => [r.operation, r.params.objectId]), [['object.magica', 42]]);
+  } finally {
+    await runtime.stop();
+  }
+});

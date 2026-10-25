@@ -41,7 +41,7 @@ namespace StudioRaming.WarudoAgentBridge
             "scene.list", "scene.get", "scene.snapshot", "scene.snapshots",
             "asset.types", "asset.fields", "asset.list", "asset.get", "resource.list", "plugin.list", "plugin.fields",
             "camera.get", "camera.capture", "screen.capture", "analysis.capture", "character.shot", "render.pass", "render.isolate",
-            "hierarchy.list", "object.get", "component.get", "render.globals",
+            "hierarchy.list", "object.get", "object.magica", "component.get", "render.globals",
             "character.expressions", "character.blendshapes", "character.pose.get", "character.pose.save", "character.ik.get",
             "graph.list", "graph.get", "node.fields",
             "maintenance.cleanup", "pointer.state", "ui.list", "ui.at", "ui.capture", "screen.diff", "screen.probe", "screen.sequence",
@@ -403,6 +403,7 @@ namespace StudioRaming.WarudoAgentBridge
                     return CharacterShot(p);
                 case "hierarchy.list":
                 case "object.get":
+                case "object.magica":
                 case "object.transform":
                 case "object.active":
                 case "component.get":
