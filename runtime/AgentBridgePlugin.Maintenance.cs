@@ -11,6 +11,7 @@ namespace StudioRaming.WarudoAgentBridge
     // Keeps the bridge's own files bounded. Only files the bridge created are ever deleted.
     public sealed partial class AgentBridgePlugin
     {
+        static volatile bool commandLogRotationNeeded;
         const string PosePreviewPrefix = "_AgentPose_";
         static readonly System.Text.RegularExpressions.Regex PosePreviewReference = new System.Text.RegularExpressions.Regex(@"_AgentPose_[0-9a-f]{8}_[0-9a-f]{8}\.anim");
 
@@ -98,20 +99,17 @@ namespace StudioRaming.WarudoAgentBridge
 
             string log = Path.Combine(plan.Root, "commands.jsonl");
             bool rotated = false;
-            if (File.Exists(log) && new FileInfo(log).Length > p.CommandLogMaxMB * 1024 * 1024)
+            long logBytes = 0;
+            // The main thread may move commands.jsonl away between the check and the read; a vanished file needs no rotation.
+            try { logBytes = new FileInfo(log).Length; }
+            catch (FileNotFoundException) { }
+            if (logBytes > p.CommandLogMaxMB * 1024 * 1024)
             {
                 rotated = true;
-                if (!plan.DryRun)
-                {
-                    try
-                    {
-                        File.Copy(log, Path.Combine(plan.Root, "commands.1.jsonl"), true);
-                        File.WriteAllText(log, "");
-                    }
-                    catch (IOException) { rotated = false; }
-                }
+                // The main thread rotates before its next commands.jsonl append; rotating here would race its writes.
+                if (!plan.DryRun) commandLogRotationNeeded = true;
             }
-            report["commandLogRotated"] = rotated;
+            report["commandLogRotationScheduled"] = rotated;
             report["dryRun"] = plan.DryRun;
             return report;
         }

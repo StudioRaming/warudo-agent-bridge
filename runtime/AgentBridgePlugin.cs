@@ -234,21 +234,68 @@ namespace StudioRaming.WarudoAgentBridge
             }
             finally
             {
+                // Each step has its own guard so one failure never skips the next, and busy is always released.
+                bool keepClaimed = false;
                 try
                 {
                     Guid safe;
                     if (response != null && Guid.TryParseExact(id, "N", out safe))
                     {
-                        AtomicWrite(Path.Combine(root, "responses", id + ".json"), response.ToString(Formatting.None));
-                        File.AppendAllText(Path.Combine(root, "commands.jsonl"), JsonConvert.SerializeObject(new
-                        { requestId = id, sessionId = session, operation, owner, ok = (bool)response["ok"], utc = DateTime.UtcNow.ToString("o") }) + "\n");
+                        try { AtomicWrite(Path.Combine(root, "responses", id + ".json"), response.ToString(Formatting.None)); }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        {
+                            keepClaimed = true;
+                            Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: " + e.Message);
+                        }
+                        try
+                        {
+                            AppendCommandLog(JsonConvert.SerializeObject(new
+                            { requestId = id, sessionId = session, operation, owner, ok = (bool)response["ok"], utc = DateTime.UtcNow.ToString("o") }) + "\n");
+                        }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        { Debug.LogWarning("[WARUDO Agent Bridge] Command log append failed: " + e.Message); }
                     }
-                    File.Delete(claimed);
+                    // Without a written response, keep .claimed so RecoverInterruptedRequests can answer INTERRUPTED after a restart.
+                    if (!keepClaimed)
+                    {
+                        try { File.Delete(claimed); }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        { Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: could not delete " + claimed + ": " + e.Message); }
+                    }
                 }
-                catch (IOException e) { Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: " + e.Message); }
-                activeRequest = null;
-                busy = false;
+                finally
+                {
+                    activeRequest = null;
+                    busy = false;
+                }
             }
+        }
+
+        // Maintenance only flags a rotation (it runs on a thread pool); the main thread rotates right before its next
+        // append, so no line written in between is lost to a copy-then-truncate race.
+        void AppendCommandLog(string line)
+        {
+            string log = Path.Combine(root, "commands.jsonl");
+            if (commandLogRotationNeeded)
+            {
+                try
+                {
+                    // Move to a staging name first: if that fails (a tailer holds the file) the old commands.1.jsonl is untouched.
+                    // A staging file left by an earlier failed rotation is finished instead of re-moving the log over it.
+                    string rotated = Path.Combine(root, "commands.1.jsonl");
+                    string staging = Path.Combine(root, "commands.rotating");
+                    if (!File.Exists(staging) && File.Exists(log)) File.Move(log, staging);
+                    if (File.Exists(staging))
+                    {
+                        if (File.Exists(rotated)) File.Delete(rotated);
+                        File.Move(staging, rotated);
+                    }
+                    commandLogRotationNeeded = false;
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                { Debug.LogWarning("[WARUDO Agent Bridge] Command log rotation failed, will retry: " + e.Message); }
+            }
+            File.AppendAllText(log, line);
         }
 
         async UniTask<object> Dispatch(string op, JObject p, string owner)
