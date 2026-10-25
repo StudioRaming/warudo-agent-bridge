@@ -77,6 +77,7 @@
 - `warudo_maintenance_cleanup` and the half-hourly cleanup keep running when a `retention` value in config.json means "keep forever" (a huge number or `Infinity`). The overflow used to stop every later cleanup step, including the command log rotation.
 - A string read by a get tool or returned as a patch `before` value writes back exactly. Strings read back whole up to the 2048-character write limit; a longer one reads back cut short and the write refuses it instead of cutting the text. An unset string (`null`) can be written back, and a value shown as `REDACTED` is refused instead of being written literally.
 - `warudo_asset_fields` reports an asset's `Source` as not writable, matching `warudo_asset_patch`, which sends it to `warudo_asset_source`.
+- `warudo_analysis_capture` says what its numbers measure. The contacts height is the lowest joint centre above the floor, so a foot flat on the floor reads a few cm, not 0 (the mesh height is in `floorClearance`); the floor is the character's root height; `joints` leaves out finger base and middle joints and joints behind the camera.
 
 ## 0.2.0 - 2026-09-28
 
