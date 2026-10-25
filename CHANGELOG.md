@@ -74,6 +74,9 @@
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
 - `install`, reinstall and `uninstall --purge` no longer stop silently partway when the Windows user name (and so the bridge home) or the WARUDO folder has Korean, Japanese or Chinese letters. Node 22.21's `fs.cpSync` and Node 24.11's `fs.cpSync`/`fs.rmSync` end the process on such paths; the installer now copies and removes with calls that handle them. Backups keep links as links (a broken one no longer stops an uninstall), and `install --home` inside a folder the installer copies from is refused before any file changes.
 - `install` and `doctor` find the installed WARUDO when an earlier Steam library still holds a WARUDO folder that an uninstall left behind (user characters and scenes keep it from being removed): a library with `Warudo.exe` now wins over that folder.
+- `warudo_maintenance_cleanup` and the half-hourly cleanup keep running when a `retention` value in config.json means "keep forever" (a huge number or `Infinity`). The overflow used to stop every later cleanup step, including the command log rotation.
+- A string read by a get tool or returned as a patch `before` value writes back exactly. Strings read back whole up to the 2048-character write limit; a longer one reads back cut short and the write refuses it instead of cutting the text. An unset string (`null`) can be written back, and a value shown as `REDACTED` is refused instead of being written literally.
+- `warudo_asset_fields` reports an asset's `Source` as not writable, matching `warudo_asset_patch`, which sends it to `warudo_asset_source`.
 
 ## 0.2.0 - 2026-09-28
 

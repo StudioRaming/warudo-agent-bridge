@@ -68,17 +68,17 @@ namespace StudioRaming.WarudoAgentBridge
             var report = new Dictionary<string, object>();
             var p = plan.Policy;
 
-            report["responses"] = Delete(plan, Files(Path.Combine(plan.Root, "responses"), "*.json").Where(f => now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.ResponsesHours)));
+            report["responses"] = Delete(plan, Files(Path.Combine(plan.Root, "responses"), "*.json").Where(f => OlderThanHours(now, f.LastWriteTimeUtc, p.ResponsesHours)));
 
             var evidence = Files(Path.Combine(plan.Root, "evidence"), "*.png").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
-            report["evidence"] = Delete(plan, evidence.Where((f, index) => index >= p.EvidenceMaxFiles || now - f.LastWriteTimeUtc > TimeSpan.FromDays(p.EvidenceDays)));
+            report["evidence"] = Delete(plan, evidence.Where((f, index) => index >= p.EvidenceMaxFiles || OlderThanHours(now, f.LastWriteTimeUtc, p.EvidenceDays * 24)));
 
             // Snapshot files share a 32-hex id prefix: <id>.json, <id>.meta.json, <id>.saved-scene.json.
             var snapshotGroups = Files(Path.Combine(plan.Root, "snapshots"), "*.json")
                 .GroupBy(f => f.Name.Length >= 32 ? f.Name.Substring(0, 32) : f.Name)
                 .OrderByDescending(g => g.Max(f => f.LastWriteTimeUtc)).ToList();
             report["snapshots"] = Delete(plan, snapshotGroups.Skip(p.SnapshotsKeep)
-                .Where(g => now - g.Max(f => f.LastWriteTimeUtc) > TimeSpan.FromDays(p.SnapshotsDays)).SelectMany(g => g));
+                .Where(g => OlderThanHours(now, g.Max(f => f.LastWriteTimeUtc), p.SnapshotsDays * 24)).SelectMany(g => g));
 
             if (!string.IsNullOrEmpty(plan.AnimationsDir))
             {
@@ -93,7 +93,7 @@ namespace StudioRaming.WarudoAgentBridge
                     catch (IOException) { }
                 }
                 report["posePreviews"] = Delete(plan, Files(plan.AnimationsDir, PosePreviewPrefix + "*")
-                    .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.PosePreviewHours)));
+                    .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && OlderThanHours(now, f.LastWriteTimeUtc, p.PosePreviewHours)));
             }
 
             report["temporary"] = Delete(plan, new[] { "requests", "responses", "evidence", "snapshots" }
@@ -115,6 +115,14 @@ namespace StudioRaming.WarudoAgentBridge
             report["commandLogRotationScheduled"] = rotated;
             report["dryRun"] = plan.DryRun;
             return report;
+        }
+
+        // Retention values come from config.json, where a huge number or Infinity means "keep". TimeSpan.FromDays
+        // overflows past about 10.6 million days and the exception stopped every cleanup step after it, so ages are
+        // compared as doubles and never turned into a TimeSpan.
+        static bool OlderThanHours(DateTime now, DateTime written, double hours)
+        {
+            return (now - written).TotalHours > hours;
         }
 
         static string StripBundle(string path)

@@ -229,6 +229,13 @@ namespace StudioRaming.WarudoAgentBridge
                 type == typeof(double) || type == typeof(string) || type.IsEnum || type == typeof(Vector2) ||
                 type == typeof(Vector3) || type == typeof(Vector4) || type == typeof(Quaternion) || type == typeof(Color);
         }
+        // A patch's before value must restore the field. Strings therefore read back whole up to the write limit, and a
+        // longer one reads back cut short with a marker that keeps it over the limit, so writing it back fails instead
+        // of silently cutting the text. A value redacted on read is refused the same way.
+        const int MaxStringChars = 2048;
+        const string TruncatedMarker = "...(truncated)";
+        const string Redacted = "REDACTED";
+
         object ConvertValue(JToken token, Type type)
         {
             if (type == typeof(bool)) return token.Type == JTokenType.Boolean ? token.Value<bool>() : throw new ArgumentException("Expected boolean.");
@@ -250,8 +257,11 @@ namespace StudioRaming.WarudoAgentBridge
             }
             if (type == typeof(string))
             {
+                if (token.Type == JTokenType.Null) return null; // a read shows an unset string as null
                 string value = token.Type == JTokenType.String ? token.Value<string>() : null;
-                if (value == null || value.Length > 2048) throw new ArgumentException("Expected a bounded string.");
+                if (value == null || value.Length > MaxStringChars)
+                    throw new ArgumentException("Expected a string of at most " + MaxStringChars + " characters. A longer value reads back cut short and cannot be written back.");
+                if (value == Redacted) throw new ArgumentException("REDACTED is what a read shows for a value that looks like a credential; it cannot restore the original. Pass the real value.");
                 return value;
             }
             if (type.IsEnum)

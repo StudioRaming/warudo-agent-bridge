@@ -119,7 +119,7 @@ namespace StudioRaming.WarudoAgentBridge
                 description = props.description,
                 hidden = props.hidden,
                 disabled = props.disabled || props.alwaysDisabled,
-                writable = safe && !props.alwaysDisabled,
+                writable = safe && !props.alwaysDisabled && !(path == "Source" && owner is Asset), // EntityPatch sends Source to warudo_asset_source
                 enumValues = type.IsEnum ? Enum.GetNames(type) : null,
                 value
             };
