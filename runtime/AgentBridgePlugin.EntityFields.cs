@@ -262,7 +262,8 @@ namespace StudioRaming.WarudoAgentBridge
                 header = DescribeNode(node);
             }
             TriggerPort port = entity.GetTriggerPort(key);
-            if (port == null) throw new ArgumentException("Unknown trigger '" + key + "'. List triggers with warudo_asset_fields, warudo_plugin_fields or warudo_node_fields.");
+            // Same rule as fields: what EntityFields does not list (always hidden) or looks like a credential is not reachable.
+            if (port == null || port.Properties.alwaysHidden || Sensitive(key)) throw new ArgumentException("Unknown trigger '" + key + "'. List triggers with warudo_asset_fields, warudo_plugin_fields or warudo_node_fields.");
             entity.InvokeTrigger(key);
             return new { entity = header, trigger = key, invoked = true };
         }

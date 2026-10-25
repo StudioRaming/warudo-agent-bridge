@@ -59,8 +59,11 @@ namespace StudioRaming.WarudoAgentBridge
                 if (exists)
                 {
                     string source = Context.PersistentDataManager.GetFullPath("Scenes/" + Context.SceneManager.GetSafeSceneName(name) + ".json");
-                    previousSavedCopy = Path.Combine(root, "snapshots", Guid.NewGuid().ToString("N") + ".saved-scene.json");
+                    // Named after the recovery snapshot so cleanup keeps them as one group. File.Copy keeps the old
+                    // scene's write time; under its own id the copy would rank as an old group and be deleted first.
+                    previousSavedCopy = Path.Combine(root, "snapshots", snapshot + ".saved-scene.json");
                     File.Copy(source, previousSavedCopy, false);
+                    File.SetLastWriteTimeUtc(previousSavedCopy, DateTime.UtcNow);
                 }
                 await Context.SceneManager.SaveScene(name, scene.Serialize(false), !exists);
                 return new { name, recoverySnapshot = snapshot, previousSavedCopy, persisted = true };

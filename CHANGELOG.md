@@ -48,6 +48,14 @@
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
+- Runtime logs no longer leak secrets: `Authorization: Bearer <token>` kept the token, `Cookie: a=1; b=2` kept `b=2`, and `access_token=`, `accessToken=`, `client_secret=` and quoted JSON keys (`"token": "..."`) were not redacted at all.
+- `warudo_runtime_logs` returns as `cursor` the last entry it returned when `limit` cut the list short, so reading on from `cursor` no longer skips entries.
+- The copy of a saved scene that `warudo_scene_save_as` overwrites is named after its recovery snapshot and dated now; it kept the old scene's date under its own id, so cleanup could delete it first.
+- `retention.evidenceMaxFiles` and `retention.snapshotsKeep` must be counts from 1 to 1000000; a value such as 0.5 became 0 and made cleanup delete every evidence file.
+- A quaternion field rejects `[0,0,0,0]` (no rotation) and normalizes other values.
+- `warudo_trigger_invoke` refuses triggers that the fields tools do not list (always hidden) or whose name looks like a credential, the same rule as field writes.
+- `warudo_character_ik_set` checks every value before it creates or moves the IK anchor, so a rejected call leaves the scene as it was (an anchor created by the failed call is removed); clearing the target with `""` no longer turns the chain on.
+- `warudo_character_expression` with an unknown name on a character without expression data reports the unknown name instead of a null reference.
 - Preserve unrelated Codex TOML settings when comments or single-line strings contain triple quotes; correctly recognize escaped and four/five-quote multiline string endings during bridge registration/removal.
 - `install`, reinstall and `uninstall --purge` no longer stop silently partway when the Windows user name (and so the bridge home) or the WARUDO folder has Korean, Japanese or Chinese letters. Node 22.21's `fs.cpSync` and Node 24.11's `fs.cpSync`/`fs.rmSync` end the process on such paths; the installer now copies and removes with calls that handle them. Backups keep links as links (a broken one no longer stops an uninstall), and `install --home` inside a folder the installer copies from is refused before any file changes.
 - `install` and `doctor` find the installed WARUDO when an earlier Steam library still holds a WARUDO folder that an uninstall left behind (user characters and scenes keep it from being removed): a library with `Warudo.exe` now wins over that folder.
