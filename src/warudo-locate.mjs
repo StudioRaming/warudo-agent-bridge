@@ -63,9 +63,14 @@ export function warudoLayout(candidate) {
 export function findWarudo({ explicit, steamRoots } = {}) {
   const direct = explicit || process.env.WARUDO_PATH;
   if (direct) return warudoLayout(direct);
+  // Steam leaves the folder behind on uninstall when it still holds user files, and WARUDO keeps characters
+  // and scenes in StreamingAssets. A library that has Warudo.exe wins over an earlier leftover folder.
+  let leftover = null;
   for (const library of steamLibraries({ steamRoots })) {
     const layout = warudoLayout(path.join(library, WARUDO_DIR));
-    if (layout) return layout;
+    if (!layout) continue;
+    if (fs.existsSync(layout.executable)) return layout;
+    leftover = leftover || layout;
   }
-  return null;
+  return leftover;
 }
