@@ -197,7 +197,7 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
   async function callTool(name, args, modern) {
     const tool = TOOL_BY_NAME.get(name);
     const problem = argumentProblem(tool, args);
-    if (problem) return { isError: true, content: [textContent({ code: 'INVALID_ARGUMENTS', message: problem, retrySafe: true })] };
+    if (problem) return { isError: true, content: [textContent({ code: 'INVALID_ARGUMENT', message: problem, retrySafe: true })] };
     let data;
     try {
       // space="image" first: x/y, path, points and region become window pixels, then the argument checks run on those.

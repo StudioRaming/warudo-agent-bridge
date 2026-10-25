@@ -56,7 +56,7 @@ test('an UNKNOWN outcome tells the agent the call is not safe to repeat', async 
   try {
     const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 1000 });
     // A relative pan, so a second run would move the camera twice.
-    const reply = await call(server, 1, 'warudo_camera_pan', { x: 0.1 });
+    const reply = await call(server, 1, 'warudo_camera_pan', { delta: [0.1, 0, 0] });
     assert.equal(reply.result.isError, true);
     assert.equal(payload(reply).code, 'UNKNOWN');
     assert.equal(payload(reply).retrySafe, false);

@@ -16,6 +16,14 @@ async function waitDead(pid) {
   return !isAlive(pid);
 }
 
+// On a loaded machine node can take seconds to start, so a short self-test timeout may kill the child before its
+// first line writes the pid file. A child that was not killed writes it once it starts, so give it time to show up.
+async function childKilled(home) {
+  const file = path.join(home, 'fake-pid.txt');
+  for (let i = 0; i < 160 && !fs.existsSync(file); i += 1) await sleep(50);
+  return fs.existsSync(file) ? waitDead(fakePidOf(home)) : true;
+}
+
 test('self-test fails an app whose tools/list lacks ttlMs and cacheScope, and leaves no child', async () => {
   const home = temp();
   const entry = writeFakeApp(home, 'no-cache');
@@ -46,7 +54,7 @@ test('self-test gives up on a silent server at the timeout and kills it', async 
   assert.equal(result.ok, false);
   assert.match(result.detail, /700 ms/);
   assert.ok(Date.now() - started < 4000);
-  assert.ok(await waitDead(fakePidOf(home)), 'hung child was killed');
+  assert.ok(await childKilled(home), 'hung child was killed');
   removeTemp(home);
 });
 

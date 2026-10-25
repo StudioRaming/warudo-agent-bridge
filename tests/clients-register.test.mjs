@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { registerClient, unregisterClient } from '../src/clients.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 const entry = { command: 'node', args: ['bridge.mjs', 'mcp'] };
 
@@ -18,7 +19,7 @@ function withCodexHome(run) {
     return run({ base, home, config: path.join(home, 'config.toml') });
   } finally {
     if (previous === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = previous;
-    fs.rmSync(base, { recursive: true, force: true });
+    removeTemp(base);
   }
 }
 

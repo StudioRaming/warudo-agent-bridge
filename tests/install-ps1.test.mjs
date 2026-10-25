@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { removeTemp } from './helpers/temp.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'install.ps1');
 const windowsOnly = { skip: process.platform !== 'win32' && 'install.ps1 is Windows PowerShell only' };
@@ -37,7 +38,7 @@ function npxArguments(invocation, { env = {}, npmBesideNpx = true } = {}) {
     assert.ok(line, `install.ps1 did not reach npx:\n${output}`);
     return JSON.parse(line.slice(4));
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 }
 
