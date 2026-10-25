@@ -434,6 +434,14 @@ npx @studioraming/warudo-agent-bridge tools
 
 After install, `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd` is a shortcut to the same CLI.
 
+Calls that change WARUDO need the write lease. Take it first and give it back when you are done, all under one owner name of your choice, so two terminals never share a lease (`zoom.json` holds `{"fieldOfView": 30}`):
+
+```bash
+npx @studioraming/warudo-agent-bridge lease acquire 60 --owner my-task
+npx @studioraming/warudo-agent-bridge call camera.zoom --params-file zoom.json --owner my-task
+npx @studioraming/warudo-agent-bridge lease release --owner my-task
+```
+
 ### Uninstall
 
 ```bash
