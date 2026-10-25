@@ -177,7 +177,7 @@ Kind: `read` (read-only). Runtime operation: `asset.list`.
 
 ### warudo_asset_types
 
-List the registered asset types (typeId, title, category) that warudo_asset_add accepts.
+List the registered asset types (typeId, title, category, userModifiable). warudo_asset_add accepts only the userModifiable ones.
 
 Kind: `read` (read-only). Runtime operation: `asset.types`.
 
@@ -700,7 +700,7 @@ Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operatio
 
 ### warudo_camera_restore
 
-Restore mode, pose, FOV and orbit values previously read with warudo_camera_get.
+Restore mode, pose, FOV and orbit values read with warudo_camera_get (or a camera tool's before): pass its worldPosition as position and worldRotation as rotation.
 
 Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operation: `camera.restore`.
 

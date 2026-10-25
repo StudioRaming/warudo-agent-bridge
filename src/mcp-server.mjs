@@ -22,7 +22,7 @@ export const INSTRUCTIONS = [
   'Start with warudo_status. Read before you write: asset ids, field names, blueprint and node ids all come from list/get tools.',
   'Writes need a short lease; this server takes it automatically when no other agent holds it. Release it with warudo_lease_release when you are done.',
   'Live changes are not saved into the scene file until warudo_scene_save_as. Mutating tools return before/after values so you can restore them.',
-  'An UNKNOWN error means the request may have run: read the state back instead of retrying. NOT_EXECUTED means it never ran and is safe to retry.',
+  'An UNKNOWN or INTERRUPTED error means the request may have run: read the state back instead of retrying. NOT_EXECUTED means it never ran and is safe to retry.',
   'To photograph a character use warudo_character_shot: it orbits around the character and never uses the free camera. A Character asset in the asset list means there is a character; if it is not visible the tool says why.',
   'To see which texture, slot or alpha cut a renderer uses, or where its parts are, use warudo_render_pass (flat diagnostic passes); to judge the real color of a part, use warudo_render_isolate.',
   'To pose a character from a reference image: warudo_character_pose_get, then warudo_character_pose_set with muscles, capture with warudo_camera_capture, compare, adjust; save with warudo_character_pose_save.',

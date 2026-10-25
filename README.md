@@ -440,7 +440,7 @@ After install, `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd` is a sh
 npx @studioraming/warudo-agent-bridge uninstall
 ```
 
-This removes the runtime from WARUDO's Playground (restart WARUDO to unload it) and the MCP entries from the clients, with backups. Add `--purge` to also delete `%USERPROFILE%\.warudo-agent-bridge` except its `backups` folder.
+This removes the runtime from WARUDO's Playground (restart WARUDO to unload it) and the MCP entries from the clients, with backups. Add `--purge` to also delete `%USERPROFILE%\.warudo-agent-bridge` except its `backups` folder; it refuses a folder that has no `install-receipt.json`, `app/package.json` or `runtime/state.json`.
 
 ### Development
 

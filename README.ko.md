@@ -528,7 +528,7 @@ npx @studioraming/warudo-agent-bridge uninstall
 ```
 
 WARUDO Playground에서 런타임을 빼고(완전히 내리려면 WARUDO 재시작) 클라이언트의 MCP 항목을 백업과 함께
-지웁니다. `--purge`를 붙이면 `backups` 폴더만 남기고 `%USERPROFILE%\.warudo-agent-bridge`도 지웁니다.
+지웁니다. `--purge`를 붙이면 `backups` 폴더만 남기고 `%USERPROFILE%\.warudo-agent-bridge`도 지웁니다. `install-receipt.json`, `app/package.json`, `runtime/state.json`이 하나도 없는 폴더는 지우지 않습니다.
 
 ### 개발
 

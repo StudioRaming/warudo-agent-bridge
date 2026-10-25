@@ -329,10 +329,24 @@ export function install(options = {}) {
   return report;
 }
 
+// A folder --purge may empty: one the bridge itself created (install receipt, installed app or a runtime that ran).
+function looksLikeBridgeHome(home) {
+  const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  const packageName = (readJson(path.join(PACKAGE_ROOT, 'package.json')) || {}).name;
+  const app = readJson(path.join(appDir(home), 'package.json'));
+  return fs.existsSync(path.join(home, 'install-receipt.json')) || fs.existsSync(path.join(runtimeDir(home), 'state.json')) ||
+    Boolean(app && packageName && app.name === packageName);
+}
+
 export function uninstall(options = {}) {
   // Reject invalid client selections before touching installed files or discovering clients.
   resolveClients(options.clients, {});
   const home = bridgeHome(options.home);
+  // --purge deletes what is in the home, so a folder that is not a bridge home (a wrong --home or environment
+  // variable) is refused before the runtime or any client entry is removed.
+  if (options.purge && fs.existsSync(home) && fs.readdirSync(home).some((entry) => entry !== 'backups') && !looksLikeBridgeHome(home)) {
+    throw new Error(`PURGE_REFUSED: ${home} does not look like a WARUDO Agent Bridge home (no install-receipt.json, app/package.json or runtime/state.json); nothing was removed.`);
+  }
   const backupRoot = path.join(backupsDir(home), `${timestamp()}-uninstall`);
   const report = { home, backups: backupRoot };
   const layout = findWarudo({ explicit: options.warudo });

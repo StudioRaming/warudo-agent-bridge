@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { parseLibraryFolders, findWarudo, warudoLayout, readRegistryStrings } from '../src/warudo-locate.mjs';
 import { bridgeHome } from '../src/paths.mjs';
-import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer } from '../src/clients.mjs';
+import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer, registerClient, unregisterClient, writeAtomic } from '../src/clients.mjs';
 import { installRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
 import { removeTemp } from './helpers/temp.mjs';
@@ -116,13 +116,14 @@ test('Codex registration replaces both 0.1 spellings and leaves other settings b
   const entry = { command: 'C:\\Program Files\\nodejs\\node.exe', args: ['C:\\Users\\me\\.warudo-agent-bridge\\app\\bin\\warudo-agent-bridge.mjs', 'mcp'] };
   const { text, replaced } = upsertCodexServer(before, entry);
   assert.equal(replaced, true);
-  assert.equal((text.match(/\[mcp_servers\.warudo[-_]agent[-_]bridge/g) || []).length, 1);
+  assert.equal((text.match(/\[mcp_servers\.warudo[-_]agent[-_]bridge\]/g) || []).length, 1, 'one main table');
+  assert.equal((text.match(/\[mcp_servers\.warudo[-_]agent[-_]bridge\.env\]/g) || []).length, 1, 'the user env sub-table is kept once');
   assert.ok(text.includes("[mcp_servers.other]\r\ncommand = \"x\""));
   assert.ok(text.includes('[features]\r\nx = true'));
   assert.ok(text.startsWith('model = "gpt-5"\r\n'));
   assert.ok(text.includes("command = 'C:\\Program Files\\nodejs\\node.exe'"), 'Windows paths use TOML literal strings');
   assert.equal(upsertCodexServer(text, entry).text, text, 'registration is idempotent');
-  assert.equal(removeCodexServer(text).removed, 1);
+  assert.equal(removeCodexServer(text).removed, 2, 'uninstall removes the main table and its env sub-table');
 });
 
 test('re-registering in Codex keeps the comment that introduces the next server', () => {
@@ -210,4 +211,78 @@ test('reinstalling an unchanged runtime touches no file in Playground', () => {
   assert.equal(fs.statSync(file).mtimeMs, before);
   assert.equal(fs.existsSync(path.join(base, 'b2')), false, 'no backup when nothing changed');
   removeTemp(base);
+});
+
+test('a re-install keeps the settings the user added to our JSON entry and the servers around it', () => {
+  const before = JSON.stringify({ theme: 'dark', mcpServers: { other: { command: 'o' }, 'warudo-agent-bridge': { command: 'old', args: ['old'], env: { WARUDO_AGENT_BRIDGE_HOME: 'D:\\bridge' }, disabled: false } } });
+  const { text, replaced } = upsertJsonServer(before, { command: 'node', args: ['bridge.mjs'] });
+  assert.equal(replaced, true);
+  assert.deepEqual(JSON.parse(text), {
+    theme: 'dark',
+    mcpServers: { other: { command: 'o' }, 'warudo-agent-bridge': { command: 'node', args: ['bridge.mjs'], env: { WARUDO_AGENT_BRIDGE_HOME: 'D:\\bridge' }, disabled: false } },
+  });
+});
+
+test('a JSON config with a BOM is read; one with comments or trailing commas is reported and left alone', () => {
+  const dir = temp();
+  const saved = process.env.APPDATA;
+  process.env.APPDATA = dir;
+  try {
+    const file = path.join(dir, 'Claude', 'claude_desktop_config.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const entry = { command: 'node', args: ['bridge.mjs'] };
+    const backupDir = path.join(dir, 'bk');
+
+    fs.writeFileSync(file, '\uFEFF{"theme":"dark","mcpServers":{}}\r\n');
+    assert.equal(registerClient('claude-desktop', entry, { backupDir }).status, 'registered');
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).theme, 'dark');
+    assert.equal(unregisterClient('claude-desktop', { backupDir }).status, 'removed');
+
+    for (const text of ['{\n  // note\n  "mcpServers": {}\n}\n', '{"mcpServers":{},}\n']) {
+      fs.writeFileSync(file, text);
+      const result = registerClient('claude-desktop', entry, { backupDir });
+      assert.equal(result.status, 'failed');
+      assert.match(result.detail, /not plain JSON \(comments and trailing commas are not supported\)/);
+      assert.equal(fs.readFileSync(file, 'utf8'), text);
+      assert.equal(unregisterClient('claude-desktop', { backupDir }).status, 'failed');
+    }
+  } finally {
+    if (saved === undefined) delete process.env.APPDATA; else process.env.APPDATA = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a failed config write leaves no temp file behind', () => {
+  const dir = temp();
+  try {
+    // A non-empty directory in the way makes the final rename fail on every platform.
+    const target = path.join(dir, 'config.json');
+    fs.mkdirSync(path.join(target, 'inside'), { recursive: true });
+    assert.throws(() => writeAtomic(target, '{}'));
+    assert.deepEqual(fs.readdirSync(dir), ['config.json']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a symlinked config is written through the link, which stays a link', (t) => {
+  const dir = temp();
+  try {
+    const real = path.join(dir, 'real', 'mcp.json');
+    const link = path.join(dir, 'cfg', 'mcp.json');
+    fs.mkdirSync(path.dirname(real), { recursive: true });
+    fs.mkdirSync(path.dirname(link), { recursive: true });
+    fs.writeFileSync(real, '{}');
+    try {
+      fs.symlinkSync(real, link, 'file');
+    } catch (error) {
+      t.skip('cannot create symlinks here: ' + error.code);
+      return;
+    }
+    writeAtomic(link, '{"a":1}');
+    assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+    assert.equal(fs.readFileSync(real, 'utf8'), '{"a":1}');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

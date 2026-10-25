@@ -60,6 +60,7 @@
 - `warudo_scene_open` and `warudo_scene_restore` keep the blendshape holds when the new scene fails before the current one closes, and a failed load now names the recovery snapshot in its `SCENE_OPEN_FAILED` error.
 - `warudo_asset_patch`, `warudo_node_patch` and `warudo_character_ik_set` also put back the field whose write failed, and report it under `rollbackFailures` if it still differs from its earlier value.
 - `warudo_asset_add` removes the new asset again when naming it or setting its source fails, and its `ASSET_ADD_FAILED` error names the recovery snapshot.
+- Tool descriptions match what the runtime does: `warudo_camera_restore` says to pass `worldPosition`/`worldRotation` from `warudo_camera_get` as `position`/`rotation` (passing the read result as it is failed), `warudo_asset_types` says `warudo_asset_add` takes only `userModifiable` types, and the server instructions treat `INTERRUPTED` like `UNKNOWN`.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.
@@ -89,6 +90,12 @@
 - `warudo_asset_fields` reports an asset's `Source` as not writable, matching `warudo_asset_patch`, which sends it to `warudo_asset_source`.
 - `warudo_analysis_capture` says what its numbers measure. The contacts height is the lowest joint centre above the floor, so a foot flat on the floor reads a few cm, not 0 (the mesh height is in `floorClearance`); the floor is the character's root height; `joints` leaves out finger base and middle joints and joints behind the camera.
 - Pose preview cleanup: the saved-scene protection regex now matches the `_a`/`_b` slot names (it never did), a preview slot is no longer remembered as the idle `pose_clear` restores, preview-name checks in `pose_save` and cleanup agree on case, and pose state of characters that are in neither the open scene nor any saved scene is dropped by cleanup (the scene scan, including scenes in subfolders, runs off the main thread; listed as `orphanPoseStates`, only reported on a dry run; bridge scene snapshots count as references and protect the preview slots they name; `pose_clear` keeps the pose when the earlier idle is unknown or gone).
+- `uninstall --purge` now refuses a folder that is not a bridge home (no `install-receipt.json`, `app/package.json` of this package or `runtime/state.json`) before it removes anything.
+- Re-registering a client keeps what you added to the bridge entry: JSON clients keep `env`, `disabled` and other keys (only `command` and `args` are rewritten); Codex keeps the `.env` sub-table and unknown keys in the bridge table (dotted keys included; when the 0.1 `warudo_agent_bridge` table is also there, each key and sub-table is written once). Claude Code is registered again with the command only, so the report says where the old entry is recorded to add back its environment variables or headers.
+- Codex configs that spell the bridge server as an inline table or a dotted key are reported as failed instead of getting a duplicate `[mcp_servers.warudo-agent-bridge]` table.
+- Client config writes remove their temp file on failure and write through a symlinked config; a JSON config with a BOM is read, and one with comments or trailing commas is reported as failed and left untouched.
+- `install` exits with code 1 when a client registration failed, after printing the report.
+- `lease acquire` rejects a seconds value that is not a number greater than 0 (`INVALID_PARAMS`, exit code 2) instead of silently taking the default lease.
 
 ## 0.2.0 - 2026-09-28
 
