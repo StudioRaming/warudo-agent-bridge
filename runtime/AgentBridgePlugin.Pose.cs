@@ -182,7 +182,13 @@ namespace StudioRaming.WarudoAgentBridge
         object PoseGet(CharacterAsset c, JObject p, PoseState state)
         {
             var pose = new HumanPose();
-            using (var handler = PoseHandler(c)) handler.GetHumanPose(ref pose);
+            Quaternion bodyRotation;
+            using (var handler = PoseHandler(c))
+            {
+                handler.GetHumanPose(ref pose);
+                // HipsOrientation sets the pose on the skeleton and restores every bone before it returns.
+                bodyRotation = BodyRotationOf(c.Animator, handler, pose, RestRotations(c.Animator));
+            }
             string query = ((string)p["query"] ?? "").Trim();
             var muscles = Enumerable.Range(0, HumanTrait.MuscleCount)
                 .Where(i => query.Length == 0 || HumanTrait.MuscleName[i].IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
@@ -209,7 +215,7 @@ namespace StudioRaming.WarudoAgentBridge
             {
                 character = c.Name,
                 bodyHeight = pose.bodyPosition.y,
-                bodyRotation = Wire(BodyRotationOf(c.Animator, handler, pose, RestRotations(c.Animator)).eulerAngles),
+                bodyRotation = Wire(bodyRotation.eulerAngles),
                 muscles,
                 bones,
                 applied = state == null ? null : new { uri = state.AppliedUri, previousIdle = state.PreviousIdle },
