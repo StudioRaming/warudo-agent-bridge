@@ -22,6 +22,7 @@ namespace StudioRaming.WarudoAgentBridge
         struct HeldWeight
         {
             public SkinnedMeshRenderer Renderer;
+            public string Mesh, Shape; // to find the renderer again after a model reload
             public int Index;
             public float Weight;
         }
@@ -43,6 +44,7 @@ namespace StudioRaming.WarudoAgentBridge
 
         sealed class BlendShapeOverrides : IBlendShapeEntryProvider
         {
+            public CharacterAsset Owner; // the instance this provider is registered on
             public readonly Dictionary<string, BlendShapeOverride> Entries = new Dictionary<string, BlendShapeOverride>(StringComparer.Ordinal);
             public IEnumerable<IBlendShapeEntry> ProvideBlendShapeEntries() { return Entries.Values.Cast<IBlendShapeEntry>().ToList(); }
         }
@@ -67,22 +69,52 @@ namespace StudioRaming.WarudoAgentBridge
             return character;
         }
 
+        // Runs from OnSceneUnloaded and OnDestroy: one hold that fails must not stop the others, nor the
+        // lease and state writes that follow in OnDestroy.
         void ReleaseCharacterOverrides()
         {
-            foreach (var pair in blendShapeOverrides)
+            foreach (var held in blendShapeOverrides.Values)
             {
-                var character = Context.OpenedScene == null ? null : Context.OpenedScene.GetAsset(pair.Key) as CharacterAsset;
-                if (character != null) character.RemoveOverrideBlendShapeEntryProvider(pair.Value);
-                PutBack(pair.Value.Entries.Values);
+                try
+                {
+                    held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
+                    PutBack(held.Owner, held.Entries.Values);
+                }
+                catch (Exception e) { Debug.LogWarning("[WARUDO Agent Bridge] Could not release a blendshape hold: " + e.Message); }
             }
             blendShapeOverrides.Clear();
         }
 
-        static void PutBack(IEnumerable<BlendShapeOverride> entries)
+        // The overrides held for this character instance. A reopened scene can bring a new instance
+        // with the same id; a hold still left on the old one (OnSceneUnloaded normally releases it)
+        // is dropped here, since it no longer reaches any model.
+        BlendShapeOverrides HeldOverrides(CharacterAsset c)
+        {
+            BlendShapeOverrides held;
+            if (!blendShapeOverrides.TryGetValue(c.Id, out held)) return null;
+            if (ReferenceEquals(held.Owner, c)) return held;
+            held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
+            PutBack(held.Owner, held.Entries.Values);
+            blendShapeOverrides.Remove(c.Id);
+            return null;
+        }
+
+        // A renderer that a model reload destroyed is looked up again on the owner's new model, so a
+        // shape whose hold ends there does not stay at the held weight.
+        static void PutBack(CharacterAsset owner, IEnumerable<BlendShapeOverride> entries)
         {
             foreach (BlendShapeOverride entry in entries)
                 foreach (HeldWeight held in entry.Before ?? new List<HeldWeight>())
-                    if (held.Renderer != null) held.Renderer.SetBlendShapeWeight(held.Index, held.Weight);
+                {
+                    SkinnedMeshRenderer renderer = held.Renderer;
+                    int index = held.Index;
+                    if (renderer == null)
+                    {
+                        renderer = MeshRendererOf(owner, held.Mesh);
+                        index = renderer == null ? -1 : renderer.sharedMesh.GetBlendShapeIndex(held.Shape);
+                    }
+                    if (index >= 0) renderer.SetBlendShapeWeight(index, held.Weight);
+                }
         }
 
         // The weights a new hold must restore later. A renderer another hold already covers keeps
@@ -100,12 +132,19 @@ namespace StudioRaming.WarudoAgentBridge
                 foreach (BlendShapeOverride other in existing)
                     foreach (HeldWeight held in other.Before ?? new List<HeldWeight>())
                         if (held.Renderer == renderer && held.Index == index) weight = held.Weight;
-                weights.Add(new HeldWeight { Renderer = renderer, Index = index, Weight = weight });
+                weights.Add(new HeldWeight { Renderer = renderer, Mesh = pair.Key, Shape = shape, Index = index, Weight = weight });
             }
             return weights;
         }
 
-        // Called before a scene change: the characters these refer to are about to be destroyed.
+        // WARUDO calls this on every scene change, from the bridge or from its own menu, once the old
+        // scene's assets are destroyed: holds on those characters no longer reach any model.
+        public override void OnSceneUnloaded(Scene scene)
+        {
+            base.OnSceneUnloaded(scene);
+            ForgetCharacterState();
+        }
+
         // Pose state is keyed by character id and kept, so returning to a scene can still clear its pose.
         void ForgetCharacterState()
         {
@@ -248,8 +287,7 @@ namespace StudioRaming.WarudoAgentBridge
             string query = ((string)p["query"] ?? "").Trim();
             int offset = Math.Max(0, (int?)p["offset"] ?? 0);
             int limit = Mathf.Clamp((int?)p["limit"] ?? 200, 1, 500);
-            BlendShapeOverrides held;
-            blendShapeOverrides.TryGetValue(c.Id, out held);
+            BlendShapeOverrides held = HeldOverrides(c);
             var renderers = new Dictionary<string, SkinnedMeshRenderer>();
             var rows = (c.BlendShapes ?? new Dictionary<string, List<string>>())
                 .Where(m => string.IsNullOrEmpty(mesh) || m.Key == mesh)
@@ -310,10 +348,10 @@ namespace StudioRaming.WarudoAgentBridge
                 if (float.IsNaN(value) || value < 0 || value > 1) throw new ArgumentException(property.Name + " must be within 0..1.");
                 prepared.Add(new BlendShapeOverride { Mesh = mesh, Shape = property.Name, Value = value });
             }
-            BlendShapeOverrides held;
-            if (!blendShapeOverrides.TryGetValue(c.Id, out held))
+            BlendShapeOverrides held = HeldOverrides(c);
+            if (held == null)
             {
-                held = new BlendShapeOverrides();
+                held = new BlendShapeOverrides { Owner = c };
                 blendShapeOverrides[c.Id] = held;
                 c.AddOverrideBlendShapeEntryProvider(held);
             }
@@ -329,7 +367,7 @@ namespace StudioRaming.WarudoAgentBridge
                 c.RemoveOverrideBlendShapeEntryProvider(held);
                 blendShapeOverrides.Remove(c.Id);
             }
-            PutBack(removed.Where(entry => !held.Entries.ContainsKey(entry.Key)));
+            PutBack(c, removed.Where(entry => !held.Entries.ContainsKey(entry.Key)));
             return new { character = c.Name, overrides = held.Entries.Values.Select(e => new { mesh = e.Mesh ?? "*", name = e.Shape, value = e.Value }).ToArray(), persisted = false };
         }
 

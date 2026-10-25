@@ -53,6 +53,11 @@
 - Pose: `hipsHeight` is now meters above the character's floor on a scaled character too (it was in the character's own units, so a character scaled 1.2 put `0.35` at 0.42 m), and the reply reports it in meters.
 - Pose: `warudo_character_pose_get` and the `warudo_character_pose_set` reply now return `bodyRotation` in the frame `pose_set` takes (the hips relative to the character), so a value read back and sent again keeps the pose; they returned Unity's body-centre rotation, which differs from the hips when the spine or legs bend.
 - `warudo_asset_transform` now says that scale is always local and that the local values `warudo_asset_get` and before/after report must be sent back with `space=local`; with the default world space they moved an attached asset away from its parent.
+- Blendshape holds end on every scene change, including one made from WARUDO's own menu: `warudo_character_blendshape` and `warudo_character_blendshapes` no longer report the previous scene's overrides as applied to a reopened character with the same id.
+- Clearing a blendshape hold after the character's model was reloaded puts the shape's earlier weight back on the new model instead of leaving it at the held value.
+- `warudo_scene_open` and `warudo_scene_restore` keep the blendshape holds when the new scene fails before the current one closes, and a failed load now names the recovery snapshot in its `SCENE_OPEN_FAILED` error.
+- `warudo_asset_patch`, `warudo_node_patch` and `warudo_character_ik_set` also put back the field whose write failed, and report it under `rollbackFailures` if it still differs from its earlier value.
+- `warudo_asset_add` removes the new asset again when naming it or setting its source fails, and its `ASSET_ADD_FAILED` error names the recovery snapshot.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.

@@ -47,8 +47,20 @@ namespace StudioRaming.WarudoAgentBridge
 
             string recoverySnapshot = SnapshotScene("before-asset-add");
             Asset asset = Context.OpenedScene.AddAssetToGroup(typeId, group);
-            if (requestedName != null) asset.Name = requestedName;
-            if (source != null) asset.SetDataInput("Source", source, true);
+            try
+            {
+                if (requestedName != null) asset.Name = requestedName;
+                if (source != null) asset.SetDataInput("Source", source, true);
+            }
+            catch (Exception error)
+            {
+                // Take the half-made asset out again, so a failed add leaves the scene as it was.
+                string outcome = "was removed again";
+                try { Context.OpenedScene.RemoveAsset(asset.Id); }
+                catch (Exception) { outcome = "is still in the scene as " + asset.Id; }
+                throw new InvalidOperationException("ASSET_ADD_FAILED: " + error.GetBaseException().Message + " The new asset " + outcome +
+                    "; recoverySnapshot=" + recoverySnapshot + ".");
+            }
             await UniTask.Yield();
             return new { created = true, dispatched = source != null, loaded = false, recoverySnapshot, asset = DescribeAsset(asset) };
         }
