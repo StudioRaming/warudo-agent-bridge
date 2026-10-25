@@ -295,7 +295,8 @@ test('the stdio entry point speaks JSON-RPC lines', async () => {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } })}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'warudo_status', arguments: {} } })}\n`);
-    const deadline = Date.now() + 5000;
+    // A cold node start on a loaded PC took 4-6 s here; the loop ends as soon as the replies arrive.
+    const deadline = Date.now() + 20_000;
     while (lines.length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(lines.length, 2, 'the notification must not produce output');
     assert.equal(lines[0].result.protocolVersion, '2025-11-25');
@@ -348,7 +349,8 @@ test('a server that took the lease gives it back when its client closes stdin', 
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => { output += chunk; });
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'warudo_camera_zoom', arguments: { fieldOfView: 35 } } })}\n`);
-    const deadline = Date.now() + 5000;
+    // A cold node start on a loaded PC took 4-6 s here; the loop ends as soon as the replies arrive.
+    const deadline = Date.now() + 20_000;
     while (!output.includes('\n') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(JSON.parse(output.split('\n')[0]).result.isError, false);
     assert.notEqual(lease, null);
