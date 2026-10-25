@@ -230,7 +230,7 @@ The installer already registered apps it found. Below is **how to verify** and *
 - If the install result did not show `claude-desktop`: run the app once, then run this in PowerShell:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
 ```
 
 ### Claude Code
@@ -247,7 +247,7 @@ npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desk
 - If the install did not show `codex`:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients codex
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients codex
 ```
 
 ### ChatGPT
@@ -316,15 +316,16 @@ Run the install command from [Step 2](#step-2-paste-the-install-command) again. 
 | --- | --- |
 | AI says "bridge is down" or "cannot connect" | Start WARUDO, wait 30 seconds, then ask again. If it still fails, run `doctor` below. |
 | AI app does not show tools | Fully close the AI app (including system tray), reopen, and open a **new chat**. If the install result did not show the app name, run the command from [Connect to an AI app](#connect-to-an-ai-app). |
-| `The term 'npx' is not recognized ...` (or `'node'`) | If you just installed Node.js, close PowerShell and open a new window, then try again. |
-| `runtime: warudo-not-found` | Steam library is in a different location. Tell the installer where `Warudo.exe` is: `npx --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
+| `The term 'npx.cmd' is not recognized ...` (or `'node'`) | If you just installed Node.js, close PowerShell and open a new window, then try again. |
+| `File ...npx.ps1 cannot be loaded because running scripts is disabled on this system` | PowerShell blocks `npx` under its default settings. Type `npx.cmd` instead of `npx` (the commands in this guide already do). |
+| `runtime: warudo-not-found` | Steam library is in a different location. Tell the installer where `Warudo.exe` is: `npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
 | `runtime: NOT installed yet` | The installer found many old-version files and did not replace them while WARUDO is running. Close WARUDO and run install again. |
 | Codex capture times out | Run install again to add `tool_timeout_sec = 180` to the config. |
 
 To check everything at once:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest doctor
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest doctor
 ```
 
 Any line that says `FAIL` is the problem (`INFO` lines are only information). `doctor` also starts the installed MCP server for a moment (`mcp self-test`) and checks that its tool list is one an AI app accepts, and `app matches receipt` flags installed files that were changed or copied by hand after install. If you still cannot fix it, copy that output and open an [issue](https://github.com/StudioRaming/warudo-agent-bridge/issues).
@@ -426,10 +427,10 @@ Screenshots are for agents, so each tool makes one kind of information easy to t
 
 The same operations are available without an AI client:
 
-```bash
-npx @studioraming/warudo-agent-bridge status
-npx @studioraming/warudo-agent-bridge call scene.get
-npx @studioraming/warudo-agent-bridge tools
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge status
+npx.cmd @studioraming/warudo-agent-bridge call scene.get
+npx.cmd @studioraming/warudo-agent-bridge tools
 ```
 
 After install, `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd` is a shortcut to the same CLI.
@@ -444,8 +445,8 @@ npx @studioraming/warudo-agent-bridge lease release --owner my-task
 
 ### Uninstall
 
-```bash
-npx @studioraming/warudo-agent-bridge uninstall
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge uninstall
 ```
 
 This removes the runtime from WARUDO's Playground (restart WARUDO to unload it) and the MCP entries from the clients, with backups. Add `--purge` to also delete `%USERPROFILE%\.warudo-agent-bridge` except its `backups` folder; it refuses a folder that has no `install-receipt.json`, `app/package.json` or `runtime/state.json`.
