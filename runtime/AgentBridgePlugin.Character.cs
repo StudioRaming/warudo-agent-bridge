@@ -115,11 +115,48 @@ namespace StudioRaming.WarudoAgentBridge
         AnimationClip ResolveAnimation(string uri)
         {
             if (string.IsNullOrWhiteSpace(uri)) throw new ArgumentException("animation URI is empty.");
-            if (!uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal) && !ResourceUris("CharacterAnimation").Contains(uri))
-                throw new ArgumentException("Animation must be a URI from warudo_resource_list type=CharacterAnimation.");
+            // A listed URI is WARUDO's own. A data URI WARUDO has not listed yet (a clip saved a moment ago) must
+            // name an existing file inside the CharacterAnimations folder, never a path that climbs out of it.
+            bool data = uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal);
+            if (!(data && DataAnimationFile(uri) != null) && !ResourceUris("CharacterAnimation").Contains(uri))
+                throw new ArgumentException(data
+                    ? "No such clip in WARUDO's CharacterAnimations folder: " + uri.Substring(AnimationUriPrefix.Length)
+                    : "Animation must be a URI from warudo_resource_list type=CharacterAnimation.");
             AnimationClip clip = Context.ResourceManager.ResolveResourceUri<AnimationClip>(uri);
             if (clip == null) throw new InvalidOperationException("ANIMATION_NOT_LOADED: WARUDO could not load " + uri);
             return clip;
+        }
+
+        // The file a character-animation://data/ URI names, or null unless it is an existing file inside
+        // WARUDO's CharacterAnimations folder. The escaped spelling is checked too, so %2e%2e cannot climb out
+        // whichever form WARUDO's resolver reads.
+        string DataAnimationFile(string uri)
+        {
+            if (!uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal)) return null;
+            string relative = uri.Substring(AnimationUriPrefix.Length);
+            string folder = Context.PersistentDataManager.GetFullPath("CharacterAnimations");
+            string file = ContainedFile(folder, relative), decoded = ContainedFile(folder, Uri.UnescapeDataString(relative));
+            if (file == null || decoded == null) return null;
+            if (File.Exists(file)) return file;
+            return File.Exists(decoded) ? decoded : null;
+        }
+
+        // folder + relative as a full path, or null when relative could leave the folder: "..", a drive letter
+        // or stream name (":"), a backslash, a rooted path or "//" (a UNC path once joined).
+        static string ContainedFile(string folder, string relative)
+        {
+            if (string.IsNullOrEmpty(relative) || relative.Contains("..") || relative.Contains(":") || relative.Contains("\\")
+                || relative.Contains("//") || relative.StartsWith("/") || relative.IndexOf('\0') >= 0) return null;
+            try
+            {
+                string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string full = Path.GetFullPath(Path.Combine(root, relative));
+                return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full : null;
+            }
+            catch (Exception)
+            {
+                return null; // characters a path cannot hold
+            }
         }
 
         // Whether an idle URI that WARUDO itself stored can still be played. A data clip is checked
@@ -128,11 +165,7 @@ namespace StudioRaming.WarudoAgentBridge
         {
             try
             {
-                if (uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal))
-                {
-                    string relative = uri.Substring(AnimationUriPrefix.Length);
-                    return relative.Length > 0 && !relative.Contains("..") && File.Exists(Context.PersistentDataManager.GetFullPath("CharacterAnimations/" + relative));
-                }
+                if (uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal)) return DataAnimationFile(uri) != null;
                 return Context.ResourceManager.ResolveResourceUri<AnimationClip>(uri) != null;
             }
             catch (Exception)

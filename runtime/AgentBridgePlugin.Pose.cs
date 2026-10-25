@@ -28,6 +28,17 @@ namespace StudioRaming.WarudoAgentBridge
 
         readonly Dictionary<Guid, PoseState> poses = new Dictionary<Guid, PoseState>();
 
+        // A save path must be X:\... on a drive letter. A UNC or device path (\\server\share, \\?\, \\.\) makes
+        // Windows contact that host, sending the user's NTLM credentials, as soon as the folder is checked, and a
+        // second ':' names an NTFS alternate data stream rather than a file.
+        static bool IsLocalDrivePath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.Length < 3 || path.IndexOf('\0') >= 0) return false;
+            char drive = char.ToUpperInvariant(path[0]);
+            if (drive < 'A' || drive > 'Z' || path[1] != ':' || (path[2] != '\\' && path[2] != '/')) return false;
+            return path.IndexOf(':', 2) < 0;
+        }
+
         // The file behind a bridge preview URI, or null for any other animation.
         string PreviewFileOf(string uri)
         {
@@ -798,9 +809,11 @@ namespace StudioRaming.WarudoAgentBridge
             else if (destination == "path")
             {
                 file = Required(p, "path");
-                if (!Path.IsPathRooted(file) || !string.Equals(Path.GetExtension(file), ".anim", StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("path must be an absolute path ending in .anim.");
+                const string pathRule = "path must be an absolute path on a drive letter (C:\\...) ending in .anim.";
+                if (!IsLocalDrivePath(file) || !string.Equals(Path.GetExtension(file), ".anim", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException(pathRule);
                 file = Path.GetFullPath(file);
+                if (!IsLocalDrivePath(file)) throw new ArgumentException(pathRule);
                 if (!Directory.Exists(Path.GetDirectoryName(file))) throw new ArgumentException("The folder does not exist: " + Path.GetDirectoryName(file));
             }
             else throw new ArgumentException("destination must be warudo or path.");
