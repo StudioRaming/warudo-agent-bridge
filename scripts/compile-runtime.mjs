@@ -11,10 +11,31 @@ import { findWarudo } from '../src/warudo-locate.mjs';
 import { bundleRuntime, RUNTIME_FILE } from '../src/runtime-bundle.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const warudoArg = process.argv.indexOf('--warudo');
-const layout = findWarudo({ explicit: warudoArg > 0 ? process.argv[warudoArg + 1] : undefined });
+
+// Takes --warudo DIR or --warudo=DIR, as the CLI does. Anything else stops the check: an argument this script
+// ignored used to fall back to the Steam install and report OK for a WARUDO nobody asked to check.
+function warudoOption(argv) {
+  let value;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i].startsWith('--warudo=')) value = argv[i].slice('--warudo='.length);
+    else if (argv[i] === '--warudo') value = argv[++i];
+    else throw new Error(`Unknown argument ${argv[i]}.`);
+    if (!value) throw new Error('--warudo needs the WARUDO install folder.');
+  }
+  return value;
+}
+
+let explicit;
+try {
+  explicit = warudoOption(process.argv.slice(2));
+} catch (error) {
+  console.error(`${error.message} Usage: npm run check:runtime -- [--warudo "<WARUDO install folder>"]`);
+  process.exit(2);
+}
+const layout = findWarudo({ explicit });
 if (!layout || !fs.existsSync(layout.managed)) {
-  console.error('WARUDO not found. Pass --warudo "<WARUDO install folder>" or set WARUDO_PATH.');
+  const tried = explicit || process.env.WARUDO_PATH;
+  console.error(`WARUDO not found${tried ? ` at ${tried}` : ''}. Pass --warudo "<WARUDO install folder>" or set WARUDO_PATH.`);
   process.exit(2);
 }
 
