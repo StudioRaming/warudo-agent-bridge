@@ -256,7 +256,7 @@ Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operatio
 
 ### warudo_asset_transform
 
-Set an asset position, rotation (euler degrees) and/or scale in world or local space. All values are validated before any is applied.
+Set an asset position and/or rotation (euler degrees) in world (default) or local space, and/or its scale, which is always local. warudo_asset_get and the before/after values report local position, rotation and scale (plus worldPosition): send them back with space=local, or an asset attached to a bone or another asset lands in the wrong place. All values are validated before any is applied.
 
 Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operation: `asset.transform`.
 
@@ -455,7 +455,7 @@ Kind: `write` (changes WARUDO). Runtime operation: `character.animation`.
 
 ### warudo_character_pose_get
 
-Read the character's current humanoid pose: all 95 Unity muscles (name, value, degree range), body height/rotation, and optional bone rotations. Use it before posing from a reference image.
+Read the character's current humanoid pose: all 95 Unity muscles (name, value, degree range), bodyHeight, bodyRotation (the hips relative to the character, as warudo_character_pose_set takes it), and optional bone rotations. Use it before posing from a reference image.
 
 Kind: `read` (read-only). Runtime operation: `character.pose.get`.
 

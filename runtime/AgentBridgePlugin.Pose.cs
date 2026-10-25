@@ -208,7 +208,7 @@ namespace StudioRaming.WarudoAgentBridge
             {
                 character = c.Name,
                 bodyHeight = pose.bodyPosition.y,
-                bodyRotation = Wire(pose.bodyRotation.eulerAngles),
+                bodyRotation = Wire(BodyRotationOf(c.Animator, handler, pose, RestRotations(c.Animator)).eulerAngles),
                 muscles,
                 bones,
                 applied = state == null ? null : new { uri = state.AppliedUri, previousIdle = state.PreviousIdle },
@@ -281,11 +281,12 @@ namespace StudioRaming.WarudoAgentBridge
             // limbs, or a joint held at its limit below, would otherwise slide the whole body (folding
             // the legs back for a kneel moved it about 5 cm). The hips stay where the base put them.
             Vector3 hipsTarget = HipsLocal(c, handler, pose);
+            float rootScale = RootScaleY(c.Animator);
             if (p["hipsHeight"] != null)
             {
                 float hipsHeight = (float?)p["hipsHeight"] ?? 0;
                 if (float.IsNaN(hipsHeight) || hipsHeight < 0 || hipsHeight > 3) throw new ArgumentException("hipsHeight must be 0..3 meters.");
-                hipsTarget.y = hipsHeight;
+                hipsTarget.y = hipsHeight / rootScale;
             }
             JObject bones = p["bones"] as JObject;
             string space = ((string)p["space"] ?? "body").ToLowerInvariant();
@@ -309,6 +310,7 @@ namespace StudioRaming.WarudoAgentBridge
                 });
             }
             pose = PlaceHips(c, handler, pose, hipsTarget);
+            Quaternion bodyRotationOut = BodyRotationOf(c.Animator, handler, pose, rest);
 
             // Write the slot that is not playing, and make sure its sibling exists too, so both stay
             // in WARUDO's animation list from the first pose on (see PoseSlotFiles).
@@ -350,7 +352,7 @@ namespace StudioRaming.WarudoAgentBridge
             return new
             {
                 character = c.Name, uri, baseMode, changedMuscles = changed, bonesApplied = bones == null ? 0 : bones.Count,
-                bodyHeight = pose.bodyPosition.y, hipsHeight = Math.Round(hipsTarget.y, 3), bodyRotation = Wire(pose.bodyRotation.eulerAngles),
+                bodyHeight = pose.bodyPosition.y, hipsHeight = Math.Round(hipsTarget.y * rootScale, 3), bodyRotation = Wire(bodyRotationOut.eulerAngles),
                 limited, previousIdle = state.PreviousIdle, persisted = false,
                 shown = new { matched = shown.Matched, maxDifference = shown.MaxDifference, furthestMuscle = shown.FurthestMuscle, waitedMs = shown.WaitedMs, replacedBy = shown.ReplacedBy },
                 note = (limited.Count > 0 ? "Some joints were held at their limit (see limited): the requested direction is not reachable, so ease that aim. " : "") + problem +
@@ -464,6 +466,21 @@ namespace StudioRaming.WarudoAgentBridge
                 if (t != null) saved.Add(new KeyValuePair<Transform, TransformSnapshot>(t, new TransformSnapshot(t)));
             }
             return saved;
+        }
+
+        // Meters per unit of the character root's frame on the vertical axis: a character scaled 1.2 has hips
+        // 0.42 m above its floor when HipsLocal reads 0.35, so hipsHeight (meters) is divided by this.
+        static float RootScaleY(Animator animator)
+        {
+            float scale = animator.transform.lossyScale.y;
+            return Mathf.Abs(scale) > 1e-4f ? scale : 1f;
+        }
+
+        // The bodyRotation warudo_character_pose_set takes, so pose_get -> pose_set keeps the pose: the hips relative to
+        // the character when the avatar's rest pose is known, else Unity's body rotation, which pose_set then sets as is.
+        static Quaternion BodyRotationOf(Animator animator, HumanPoseHandler handler, HumanPose pose, Dictionary<string, Quaternion> rest)
+        {
+            return rest == null ? pose.bodyRotation : HipsOrientation(animator, handler, pose, rest);
         }
 
         // The hips' position in the character root's frame for a pose.
