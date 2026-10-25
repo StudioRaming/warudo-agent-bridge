@@ -127,10 +127,30 @@ test('Codex registration replaces both 0.1 spellings and leaves other settings b
   assert.equal(replaced, true);
   assert.equal((text.match(/\[mcp_servers\.warudo[-_]agent[-_]bridge\]/g) || []).length, 1, 'one main table');
   assert.equal((text.match(/\[mcp_servers\.warudo[-_]agent[-_]bridge\.env\]/g) || []).length, 1, 'the user env sub-table is kept once');
-  assert.ok(text.includes("[mcp_servers.other]\r\ncommand = \"x\""));
-  assert.ok(text.includes('[features]\r\nx = true'));
-  assert.ok(text.startsWith('model = "gpt-5"\r\n'));
-  assert.ok(text.includes("command = 'C:\\Program Files\\nodejs\\node.exe'"), 'Windows paths use TOML literal strings');
+  // Every byte outside the bridge tables stays: the blank line after each removed table belongs to what follows it.
+  // The user's env sub-table moves along to follow the new main table.
+  assert.equal(text, [
+    'model = "gpt-5"',
+    '',
+    '',
+    '[mcp_servers.other]',
+    'command = "x"',
+    '',
+    '',
+    '[features]',
+    'x = true',
+    '',
+    '[mcp_servers.warudo-agent-bridge]',
+    "command = 'C:\\Program Files\\nodejs\\node.exe'",
+    "args = ['C:\\Users\\me\\.warudo-agent-bridge\\app\\bin\\warudo-agent-bridge.mjs', 'mcp']",
+    'startup_timeout_sec = 20',
+    'tool_timeout_sec = 180',
+    'enabled = true',
+    '',
+    '[mcp_servers.warudo-agent-bridge.env]',
+    'A = "1"',
+    '',
+  ].join('\r\n'), 'Windows paths use TOML literal strings');
   assert.equal(upsertCodexServer(text, entry).text, text, 'registration is idempotent');
   assert.equal(removeCodexServer(text).removed, 2, 'uninstall removes the main table and its env sub-table');
 });
@@ -178,7 +198,7 @@ test('JSON client configs keep other servers', () => {
   assert.deepEqual(parsed.mcpServers['warudo-agent-bridge'], { command: 'node', args: ['a'] });
   assert.equal(parsed.globalShortcut, 'x');
   assert.equal(JSON.parse(removeJsonServer(text).text).mcpServers['warudo-agent-bridge'], undefined);
-  assert.throws(() => upsertJsonServer('[1]', { command: 'n', args: [] }));
+  assert.throws(() => upsertJsonServer('[1]', { command: 'n', args: [] }), /config root is not an object/);
 });
 
 test('runtime install moves a 0.1 copy to backups and reports foreign copies without deleting them', () => {

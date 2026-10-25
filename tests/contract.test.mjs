@@ -51,3 +51,14 @@ test('the restore object the runtime builds is a valid warudo_plugin_patch input
   assert.ok(keys.size >= 3, 'expected pluginId, fields and allowUnrestorable');
   for (const key of keys) assert.ok(key in schema.properties, `restore.${key} is not an input of warudo_plugin_patch (additionalProperties is false)`);
 });
+
+test('config.example.json shows the defaults the runtime actually uses', () => {
+  const example = JSON.parse(fs.readFileSync(new URL('../config.example.json', import.meta.url), 'utf8'));
+  assert.deepEqual(example.componentCall.allow, [], 'no component method is allowed by default');
+  // RetentionPolicy field initializers, runtime/AgentBridgePlugin.Config.cs:18-27.
+  const config = fs.readFileSync(new URL('AgentBridgePlugin.Config.cs', runtimeDir), 'utf8');
+  const body = config.match(/sealed class RetentionPolicy\s*\{([\s\S]*?)\n\s*\}/)[1];
+  const defaults = Object.fromEntries([...body.matchAll(/public (?:double|int) (\w+) = ([\d.]+);/g)].map((m) => [m[1][0].toLowerCase() + m[1].slice(1), Number(m[2])]));
+  assert.equal(Object.keys(defaults).length, 7, 'all seven retention fields were parsed');
+  assert.deepEqual(example.retention, defaults);
+});

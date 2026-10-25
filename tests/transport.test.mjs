@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
@@ -37,6 +38,11 @@ test('oversized requests are refused before touching the mailbox', async () => {
   const runtime = await startFakeRuntime();
   try {
     await assert.rejects(request('status', { big: 'x'.repeat(70 * 1024) }, { home: runtime.home, owner: 'tester' }), (e) => e.code === 'REQUEST_TOO_LARGE');
+    // The fake claims and answers within about 10 ms, which would empty the requests folder again, so an empty
+    // folder proves nothing: give a wrongly submitted request time to arrive and check what the runtime saw.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(runtime.seen.length, 0, 'the runtime must never see an oversized request');
+    assert.deepEqual(await fs.readdir(path.join(runtime.root, 'responses')), []);
     assert.deepEqual(await listRequests(runtime.root), []);
   } finally {
     await runtime.stop();
@@ -111,6 +117,27 @@ test('a request rejected as STALE_SESSION is sent again once, and other failures
     const failed = await request('asset.patch', {}, { home: runtime.home, owner: 'tester', timeoutMs: 3000 });
     assert.equal(failed.ok, false);
     assert.equal(runtime.seen.filter((r) => r.operation === 'asset.patch').length, 1);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('a request the runtime rejects as expired never ran and is sent again once with a fresh timestamp', async () => {
+  let ran = 0;
+  const runtime = await startFakeRuntime({ handler: () => { ran += 1; return { ran }; } });
+  try {
+    // The fake judges the first request to be older than 60 s, as the runtime does (REQUEST_EXPIRED, runtime/AgentBridgePlugin.cs:211).
+    runtime.control.expireNext = 1;
+    const reply = await request('camera.zoom', {}, { home: runtime.home, owner: 'tester', timeoutMs: 3000 });
+    assert.deepEqual(reply.data, { ran: 1 });
+    assert.equal(runtime.seen.length, 2, 'the expired copy and the resend');
+    assert.equal(ran, 1, 'the expired request never reached the handler');
+    // A caller that pinned a requestId opted out of resending: it sees the rejection itself.
+    runtime.control.expireNext = 1;
+    const pinned = await request('camera.zoom', {}, { home: runtime.home, owner: 'tester', requestId: crypto.randomUUID(), timeoutMs: 3000 });
+    assert.equal(pinned.ok, false);
+    assert.match(pinned.error, /^REQUEST_EXPIRED:/);
+    assert.equal(ran, 1);
   } finally {
     await runtime.stop();
   }
@@ -215,6 +242,34 @@ test('a reload that interrupts a running request retries it only when the operat
         assert.equal(runtime.seen.length, 2);
       } else {
         await assert.rejects(attempt, (e) => e instanceof BridgeUnknownError);
+        assert.equal(runtime.seen.length, 1, 'a write with an unknown outcome is never repeated');
+      }
+    } finally {
+      await runtime.stop();
+    }
+  }
+});
+
+// The new bridge answers a request the old one had claimed with INTERRUPTED (RecoverInterruptedRequests in the runtime),
+// usually before the client's one-second watch notices the restart, so this is the common way a reload shows up.
+test('an INTERRUPTED answer is resent when the operation is idempotent and handed back as is when it is not', async () => {
+  for (const idempotent of [true, false]) {
+    const runtime = await startFakeRuntime({ respond: false, handler: () => ({ value: 1 }) });
+    runtime.control.interruptOnReload = true;
+    try {
+      setTimeout(async () => {
+        await runtime.writeState({ sessionId: `reloaded-${idempotent}` });
+        runtime.control.respond = true; // the new bridge serves new requests; the claimed one is answered INTERRUPTED
+      }, 300);
+      const reply = await request('camera.get', {}, { home: runtime.home, owner: 'tester', timeoutMs: 10_000, idempotent });
+      if (idempotent) {
+        assert.equal(reply.ok, true);
+        assert.deepEqual(reply.data, { value: 1 });
+        assert.equal(runtime.seen.length, 2, 'the interrupted request is sent once more');
+        assert.equal(runtime.seen[1].sessionId, `reloaded-${idempotent}`);
+      } else {
+        assert.equal(reply.ok, false);
+        assert.match(reply.error, /^INTERRUPTED:/);
         assert.equal(runtime.seen.length, 1, 'a write with an unknown outcome is never repeated');
       }
     } finally {
