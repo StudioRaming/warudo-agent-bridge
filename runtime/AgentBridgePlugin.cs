@@ -431,7 +431,7 @@ namespace StudioRaming.WarudoAgentBridge
                 case "screen.sequence":
                     return await ScreenSequence(p);
                 case "maintenance.cleanup":
-                    return RunMaintenance((bool?)p["dryRun"] ?? true);
+                    return await RunMaintenance((bool?)p["dryRun"] ?? true);
                 default:
                     throw new InvalidOperationException("UNKNOWN_OPERATION: " + op + ". Update the MCP server or the Playground runtime so both are the same version.");
             }
