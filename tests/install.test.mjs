@@ -200,6 +200,107 @@ test('runtime install moves a 0.1 copy to backups and reports foreign copies wit
   removeTemp(base);
 });
 
+test('a failed runtime swap puts the previous runtime back instead of leaving Playground empty', () => {
+  const base = temp();
+  const layout = warudoLayout(fakeWarudo(base));
+  const folder = path.join(layout.playground, PLAYGROUND_FOLDER);
+  fs.mkdirSync(folder, { recursive: true });
+  const old = 'public sealed partial class AgentBridgePlugin { const string Version = "0.1.9"; }\n';
+  fs.writeFileSync(path.join(folder, RUNTIME_FILE), old);
+  // An antivirus scanner still holds the freshly written bundle when it is moved into Playground.
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (String(to).endsWith(RUNTIME_FILE)) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' });
+    return rename(from, to);
+  };
+  try {
+    assert.throws(() => installRuntime(layout, { backupRoot: path.join(base, 'backup') }), /EPERM.*previous runtime was put back/);
+  } finally {
+    fs.renameSync = rename;
+  }
+  assert.deepEqual(fs.readdirSync(folder), [RUNTIME_FILE]);
+  assert.equal(fs.readFileSync(path.join(folder, RUNTIME_FILE), 'utf8'), old);
+  const staging = path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+  assert.deepEqual(fs.readdirSync(staging).filter((name) => name.endsWith('.tmp')), []);
+  // Once the file is free again, install goes through.
+  assert.equal(installRuntime(layout, { backupRoot: path.join(base, 'backup2') }).version, VERSION);
+  removeTemp(base);
+});
+
+// The lock that stops the swap can also stop the removal of the old folder halfway: a terminal whose current
+// folder is the runtime folder blocks the rename and the final rmdir, and a scanner can hold a parked file.
+test('an old runtime folder that is only half removed is put back too', () => {
+  for (const where of ['in Playground', 'after it was parked', 'while backing up the parked folder']) {
+    const base = temp();
+    const layout = warudoLayout(fakeWarudo(base));
+    const folder = path.join(layout.playground, PLAYGROUND_FOLDER);
+    fs.mkdirSync(folder, { recursive: true });
+    const old = 'public sealed partial class AgentBridgePlugin { const string Version = "0.1.9"; }\n';
+    fs.writeFileSync(path.join(folder, RUNTIME_FILE), old);
+    const parkedPrefix = `${PLAYGROUND_FOLDER}-${process.pid}-`;
+    const { renameSync, rmdirSync, copyFileSync } = fs;
+    const parkedPath = (target) => path.basename(String(target)).startsWith(parkedPrefix);
+    fs.renameSync = (from, to) => {
+      if (where === 'in Playground' && from === folder) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return renameSync(from, to);
+    };
+    // The removal deletes the files first and the folder last, so a locked folder is left empty: half removed.
+    fs.rmdirSync = (target, ...rest) => {
+      const halfway = where === 'in Playground' ? target === folder : where === 'after it was parked' && parkedPath(target);
+      if (halfway) throw Object.assign(new Error(`EPERM: operation not permitted, rmdir '${target}'`), { code: 'EPERM' });
+      return rmdirSync(target, ...rest);
+    };
+    fs.copyFileSync = (from, to, ...rest) => {
+      if (where === 'while backing up the parked folder' && parkedPath(path.dirname(String(from)))) throw Object.assign(new Error('EBUSY: resource busy or locked, copyfile'), { code: 'EBUSY' });
+      return copyFileSync(from, to, ...rest);
+    };
+    try {
+      assert.throws(() => installRuntime(layout, { backupRoot: path.join(base, 'backup') }), /previous runtime was put back/, where);
+    } finally {
+      fs.renameSync = renameSync;
+      fs.rmdirSync = rmdirSync;
+      fs.copyFileSync = copyFileSync;
+    }
+    assert.equal(fs.readFileSync(path.join(folder, RUNTIME_FILE), 'utf8'), old, where);
+    removeTemp(base);
+  }
+});
+
+// The 0.1 folder is moved before the current one, so when it fails the current runtime file is still in place.
+test('a 0.1 folder that is only half removed is put back while the current runtime stays', () => {
+  const base = temp();
+  const layout = warudoLayout(fakeWarudo(base));
+  const legacy = path.join(layout.playground, 'StudioRamingAgentBridge');
+  fs.mkdirSync(legacy);
+  const legacyFiles = { 'AgentBridgePlugin.cs': 'const string Version = "0.1.0"; public sealed partial class AgentBridgePlugin {}', 'Scene.cs': 'partial class AgentBridgePlugin {}' };
+  for (const [name, text] of Object.entries(legacyFiles)) fs.writeFileSync(path.join(legacy, name), text);
+  const folder = path.join(layout.playground, PLAYGROUND_FOLDER);
+  fs.mkdirSync(folder);
+  const current = 'public sealed partial class AgentBridgePlugin { const string Version = "0.1.9"; }\n';
+  fs.writeFileSync(path.join(folder, RUNTIME_FILE), current);
+  const { renameSync, unlinkSync } = fs;
+  fs.renameSync = (from, to) => {
+    if (from === legacy) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return renameSync(from, to);
+  };
+  // AgentBridgePlugin.cs goes first; Scene.cs is held, so the folder is left half removed.
+  const held = path.join(legacy, 'Scene.cs');
+  fs.unlinkSync = (target) => {
+    if (target === held) throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${held}'`), { code: 'EPERM' });
+    return unlinkSync(target);
+  };
+  try {
+    assert.throws(() => installRuntime(layout, { backupRoot: path.join(base, 'backup') }), /previous runtime was put back/);
+  } finally {
+    fs.renameSync = renameSync;
+    fs.unlinkSync = unlinkSync;
+  }
+  for (const [name, text] of Object.entries(legacyFiles)) assert.equal(fs.readFileSync(path.join(legacy, name), 'utf8'), text, name);
+  assert.deepEqual(fs.readdirSync(folder), [RUNTIME_FILE]);
+  assert.equal(fs.readFileSync(path.join(folder, RUNTIME_FILE), 'utf8'), current);
+  removeTemp(base);
+});
+
 test('reinstalling an unchanged runtime touches no file in Playground', () => {
   const base = temp();
   const layout = warudoLayout(fakeWarudo(base));

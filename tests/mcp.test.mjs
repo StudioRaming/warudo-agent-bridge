@@ -79,6 +79,28 @@ test('every tool is well formed for strict MCP clients', async () => {
   assert.equal(result.tools.length, TOOLS.length);
 });
 
+// The runtime only checks the arguments it reads, so "pos" for "position" moved nothing and still came back with
+// before/after as if it had worked.
+test('misspelled and missing arguments are refused before the runtime sees the call', async () => {
+  for (const tool of TOOLS) {
+    const { properties = {}, required = [] } = tool.inputSchema;
+    assert.deepEqual(required.filter((key) => !Object.hasOwn(properties, key)), [], `${tool.name} requires an argument it does not define`);
+  }
+  const runtime = await startFakeRuntime({ handler: () => ({}) });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const typo = await call(server, 1, 'tools/call', { name: 'warudo_asset_transform', arguments: { assetId: 'a', pos: [0, 1, 0] } });
+    assert.equal(typo.result.isError, true);
+    assert.match(typo.result.content[0].text, /Unknown argument pos for warudo_asset_transform/);
+    const missing = await call(server, 2, 'tools/call', { name: 'warudo_camera_zoom', arguments: {} });
+    assert.equal(missing.result.isError, true);
+    assert.match(missing.result.content[0].text, /Missing required argument fieldOfView/);
+    assert.deepEqual(runtime.seen, []);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('a write takes the free lease automatically and retries once', async () => {
   let leaseOwner = null;
   const runtime = await startFakeRuntime({

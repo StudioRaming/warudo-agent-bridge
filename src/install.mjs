@@ -42,15 +42,21 @@ const inside = (parent, child) => {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 };
 
+const exists = (file) => {
+  try { fs.lstatSync(file); return true; } catch { return false; }
+};
+
 // movedFrom: where the tree was before a rename, so links that still name that place map into the copy too.
-function copyTree(from, to, movedFrom = from) {
+function copyTree(from, to, movedFrom = from, { overwrite = true } = {}) {
   // fs.cpSync refused this too (ERR_FS_CP_EINVAL); copying a folder into itself would never end.
   if (inside(from, to)) throw new Error(`Cannot copy ${from} into itself (${to}).`);
-  copyEntry(from, to, { from: [from, movedFrom], to });
+  copyEntry(from, to, { from: [from, movedFrom], to, overwrite });
 }
 
 function copyEntry(from, to, roots) {
   const stat = fs.lstatSync(from);
+  // Without overwrite, a file or link already there stays and only what is missing is copied.
+  if (!roots.overwrite && !stat.isDirectory() && exists(to)) return;
   if (stat.isSymbolicLink()) {
     copyLink(from, to, roots);
   } else if (stat.isDirectory()) {
@@ -108,12 +114,17 @@ function removeTree(target) {
   }
 }
 
-function moveToBackup(target, backupRoot, label, movedFrom = target) {
+function copyToBackup(target, backupRoot, label, movedFrom = target) {
   if (!fs.existsSync(target)) return null;
   const destination = path.join(backupRoot, label);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   copyTree(target, destination, movedFrom);
-  removeTree(target);
+  return destination;
+}
+
+function moveToBackup(target, backupRoot, label, movedFrom = target) {
+  const destination = copyToBackup(target, backupRoot, label, movedFrom);
+  if (destination) removeTree(target);
   return destination;
 }
 
@@ -136,14 +147,25 @@ function releaseStaging(layout) {
 
 function moveOutOfPlayground(folder, layout, backupRoot, label) {
   const parked = path.join(stagingDir(layout), `${path.basename(folder)}-${process.pid}-${Date.now()}`);
+  const entry = { folder, backup: null };
   try {
     fs.renameSync(folder, parked);
+    entry.parked = parked;
   } catch (error) {
     // A locked file blocks the rename; fall back to per-file removal (costs extra reloads, still correct).
-    return { backup: moveToBackup(folder, backupRoot, label), fallback: error.code };
+    entry.fallback = error.code;
   }
-  const backup = moveToBackup(parked, backupRoot, label, folder);
-  return { backup };
+  const source = entry.parked || folder;
+  try {
+    entry.backup = copyToBackup(source, backupRoot, label, folder);
+    if (entry.backup) removeTree(source);
+  } catch (error) {
+    // The same lock can stop the copy or the removal halfway, after the folder left Playground or lost some of
+    // its files. Hand the entry to the caller so it can put the folder back.
+    error.movedEntry = entry;
+    throw error;
+  }
+  return entry;
 }
 
 // Installs the runtime as one bundled file. Unchanged: no file event, no reload.
@@ -180,12 +202,40 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
 
   const moved = [];
   if (!unchanged) {
-    for (const folder of legacy) moved.push(moveOutOfPlayground(folder, layout, backupRoot, path.join('playground', path.basename(folder))));
-    if (current) moved.push(moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)));
-    fs.mkdirSync(target, { recursive: true });
     const staged = path.join(stagingDir(layout), `${RUNTIME_FILE}.${process.pid}.tmp`);
-    fs.writeFileSync(staged, bundle, 'utf8');
-    fs.renameSync(staged, targetFile);
+    try {
+      for (const folder of legacy) moved.push(moveOutOfPlayground(folder, layout, backupRoot, path.join('playground', path.basename(folder))));
+      if (current) moved.push(moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)));
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(staged, bundle, 'utf8');
+      fs.renameSync(staged, targetFile);
+    } catch (error) {
+      // The old runtime has already left Playground. A failure here (an antivirus holding the new file, a full
+      // disk) used to leave Playground with an empty folder and WARUDO with no bridge at all, so put it back.
+      if (error.movedEntry) moved.push(error.movedEntry);
+      removeTree(staged);
+      // The new file is renamed in last, so a target file here is the old runtime, not yet moved: a 0.1 folder
+      // failed before it. Keep it, and put back whatever already left.
+      if (!fs.existsSync(targetFile)) {
+        try { fs.rmdirSync(target); } catch { /* not empty or already gone */ }
+      }
+      let restored = false;
+      let complete = true;
+      for (const { folder, backup, parked } of moved) {
+        try {
+          // overwrite: false fills in what a half-finished removal deleted and leaves the files that stayed.
+          if (backup) copyTree(backup, folder, backup, { overwrite: false });
+          else if (parked && fs.existsSync(parked) && !fs.existsSync(folder)) fs.renameSync(parked, folder);
+          else continue;
+          restored = true;
+        } catch {
+          complete = false;
+        }
+      }
+      if (restored && complete) error.message += ' The previous runtime was put back; run install again.';
+      else if (!complete) error.message += ` Some of the previous runtime could not be put back; copy it from ${backupRoot} or run install again.`;
+      throw error;
+    }
   }
   releaseStaging(layout);
   const strays = findStrayCopies(layout.playground, target);

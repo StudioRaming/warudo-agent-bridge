@@ -42,6 +42,19 @@ const CLOSE_RELEASE_MS = 3_000;
 // Values equal the SDK defaults: no caching, private scope. The tool list is fixed per process (listChanged: false).
 const LIST_CACHE_FIELDS = { ttlMs: 0, cacheScope: 'private' };
 
+// MCP servers must validate tool inputs. The runtime checks the values it reads, but an argument it does not read
+// went unnoticed: warudo_asset_transform with "pos" instead of "position" moved nothing and still answered with
+// before/after, which looks like success. Every schema is additionalProperties:false, so unknown and missing
+// required arguments are refused here, before the runtime sees the call.
+function argumentProblem(tool, args) {
+  const { properties = {}, required = [] } = tool.inputSchema;
+  const unknown = Object.keys(args).filter((key) => !Object.hasOwn(properties, key));
+  if (unknown.length) return `Unknown argument ${unknown.join(', ')} for ${tool.name}. Allowed: ${Object.keys(properties).join(', ') || 'none'}.`;
+  const missing = required.filter((key) => args[key] === undefined);
+  if (missing.length) return `Missing required argument ${missing.join(', ')} for ${tool.name}.`;
+  return null;
+}
+
 function errorPayload(error) {
   if (error instanceof BridgeUnknownError) return { code: 'UNKNOWN', message: error.message, retrySafe: false, details: error.details };
   if (error instanceof BridgeError) {
@@ -172,6 +185,8 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
 
   async function callTool(name, args, modern) {
     const tool = TOOL_BY_NAME.get(name);
+    const problem = argumentProblem(tool, args);
+    if (problem) return { isError: true, content: [textContent({ code: 'INVALID_ARGUMENTS', message: problem, retrySafe: true })] };
     let data;
     try {
       // space="image" first: x/y, path, points and region become window pixels, then the argument checks run on those.
