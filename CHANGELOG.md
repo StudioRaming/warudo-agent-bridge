@@ -111,6 +111,7 @@
 - `warudo_camera_restore` accepts any field of view WARUDO's camera can hold (0.1..179). It used `warudo_camera_zoom`'s 10..120, so a field of view the user had set outside that range was read by `warudo_camera_get` but could not be restored.
 - When `install` fails while swapping in the new runtime (for example an antivirus scanner holding the new file), it puts the previous runtime back in Playground. It used to leave an empty folder, so WARUDO had no bridge until install was run again.
 - The MCP server refuses a tool call with an unknown or missing required argument (`INVALID_ARGUMENTS`, before WARUDO sees it). A misspelled argument such as `pos` for `position` used to be ignored, and the call answered with unchanged before/after values as if it had worked.
+- README (en/ko/ja) no longer says uncertain changes are never sent again: absolute-value writes are, once, after a reload. It also names `INTERRUPTED` next to `UNKNOWN` as a reply that means "check state".
 
 ## 0.2.0 - 2026-09-28
 
