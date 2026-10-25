@@ -79,13 +79,14 @@ function compile(label, sources, refs = references) {
   const result = spawnSync('dotnet', ['exec', csc, '/noconfig', `@${rsp}`], { encoding: 'utf8' });
   removeFile(rsp);
   removeFile(out);
-  const lines = `${result.stdout}${result.stderr}`.split(/\r?\n/).filter((line) => line.trim());
+  const lines = `${result.stdout || ''}${result.stderr || ''}`.split(/\r?\n/).filter((line) => line.trim());
   // A source diagnostic reads "file(1,2): error CS0103: ..."; a command-line one starts the line
   // ("error CS0006: Metadata file ... could not be found", CS0009 for a native image, CS2001 for a missing source).
   const errors = lines.filter((line) => /(^|\s)error [A-Z]+\d+/.test(line));
   const warnings = lines.filter((line) => /(^|\s)warning [A-Z]+\d+/.test(line) && !/CS1701|CS1702|CS8019/.test(line));
-  // A failure with no diagnostic in that form still shows what csc printed instead of a bare "0 errors".
-  const shown = result.status !== 0 && errors.length === 0 ? lines : [...errors, ...warnings];
+  // A failure with no diagnostic in that form still shows what csc printed (or why dotnet could not start it)
+  // instead of a bare "0 errors".
+  const shown = result.status !== 0 && errors.length === 0 ? (result.error ? [result.error.message] : lines) : [...errors, ...warnings];
   for (const line of shown) console.log(line.replace(root + path.sep, ''));
   console.log(`${result.status === 0 ? 'OK' : 'FAILED'} ${label}: ${sources.length} file(s), ${errors.length} errors, ${warnings.length} warnings, ${Date.now() - started} ms`);
   return result.status === 0;
