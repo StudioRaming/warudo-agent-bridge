@@ -209,8 +209,10 @@ namespace StudioRaming.WarudoAgentBridge
                     try { Apply(entity, path, beforeValues[path]); }
                     catch (Exception) { rollbackFailures.Add(path); }
                 }
+                // No inner exception: the reply carries GetBaseException().Message, which would skip to applyError's
+                // message and drop the code and before= that the client needs.
                 throw new InvalidOperationException((rollbackFailures.Count == 0 ? "PATCH_FAILED: " : "PARTIAL_ROLLBACK: ") + applyError.GetBaseException().Message +
-                    " before=" + before.ToString(Formatting.None) + (rollbackFailures.Count == 0 ? "" : " rollbackFailures=" + string.Join(",", rollbackFailures)), applyError);
+                    " before=" + before.ToString(Formatting.None) + (rollbackFailures.Count == 0 ? "" : " rollbackFailures=" + string.Join(",", rollbackFailures)));
             }
             var after = new JObject();
             foreach (var item in prepared)

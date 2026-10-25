@@ -91,7 +91,7 @@ namespace StudioRaming.WarudoAgentBridge
                     if (requestedScale.HasValue) game.Transform.Scale = requestedScale.Value;
                     game.Transform.ApplyAsLocalTransform(transform);
                 }
-                catch
+                catch (Exception applyError)
                 {
                     try
                     {
@@ -100,7 +100,12 @@ namespace StudioRaming.WarudoAgentBridge
                         game.Transform.Scale = oldScale;
                         game.Transform.ApplyAsLocalTransform(transform);
                     }
-                    catch (Exception) { }
+                    catch (Exception rollbackError)
+                    {
+                        // The asset may be left half moved; say so instead of reporting a clean failure.
+                        throw new InvalidOperationException("PARTIAL_ROLLBACK: " + applyError.GetBaseException().Message +
+                            " before=" + JObject.FromObject(before).ToString(Newtonsoft.Json.Formatting.None) + " rollbackError=" + rollbackError.GetBaseException().Message);
+                    }
                     throw;
                 }
                 game.BroadcastDataInput("Transform");

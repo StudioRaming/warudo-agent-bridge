@@ -112,17 +112,28 @@ namespace StudioRaming.WarudoAgentBridge
                     beforeValues[value.Key] = value.Key.Get();
                     before[value.Key.Name] = FieldValue(beforeValues[value.Key]);
                 }
+                var applied = new HashSet<ComponentWrite>();
                 try
-                {
-                    foreach (var value in prepared) value.Key.Set(value.Value);
-                }
-                catch
                 {
                     foreach (var value in prepared)
                     {
-                        try { value.Key.Set(beforeValues[value.Key]); }
-                        catch { }
+                        value.Key.Set(value.Value);
+                        applied.Add(value.Key);
                     }
+                }
+                catch (Exception applyError)
+                {
+                    // Every write is put back, the failed one too. One that was applied and cannot be put back leaves the
+                    // component half changed; say so, as asset.patch does.
+                    var rollbackFailures = new List<string>();
+                    foreach (var value in prepared)
+                    {
+                        try { value.Key.Set(beforeValues[value.Key]); }
+                        catch (Exception) { if (applied.Contains(value.Key)) rollbackFailures.Add(value.Key.Name); }
+                    }
+                    if (rollbackFailures.Count > 0)
+                        throw new InvalidOperationException("PARTIAL_ROLLBACK: " + applyError.GetBaseException().Message +
+                            " before=" + before.ToString(Newtonsoft.Json.Formatting.None) + " rollbackFailures=" + string.Join(",", rollbackFailures));
                     throw;
                 }
                 var after = new JObject();
