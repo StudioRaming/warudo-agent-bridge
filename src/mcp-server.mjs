@@ -22,6 +22,7 @@ export const INSTRUCTIONS = [
   'Start with warudo_status. Read before you write: asset ids, field names, blueprint and node ids all come from list/get tools.',
   'Writes need a short lease; this server takes it automatically when no other agent holds it. Release it with warudo_lease_release when you are done.',
   'Live changes are not saved into the scene file until warudo_scene_save_as. Mutating tools return before/after values so you can restore them.',
+  'Plugin settings (warudo_plugin_patch) are the exception: they are saved to disk immediately and are NOT restored by scene snapshots or warudo_scene_restore, so when done patch them back with the `restore` value of the reply (it is a valid warudo_plugin_patch input).',
   'An UNKNOWN or INTERRUPTED error means the request may have run: read the state back instead of retrying. NOT_EXECUTED means it never ran and is safe to retry.',
   'To photograph a character use warudo_character_shot: it orbits around the character and never uses the free camera. A Character asset in the asset list means there is a character; if it is not visible the tool says why.',
   'To see which texture, slot or alpha cut a renderer uses, or where its parts are, use warudo_render_pass (flat diagnostic passes); to judge the real color of a part, use warudo_render_isolate.',
@@ -55,10 +56,20 @@ function argumentProblem(tool, args) {
   return null;
 }
 
-function errorPayload(error) {
-  if (error instanceof BridgeUnknownError) return { code: 'UNKNOWN', message: error.message, retrySafe: false, details: error.details };
+// warudo_plugin_patch writes runtime/snapshots/<requestId>.plugin.json (32 hex, no dashes) before it changes anything.
+// After an unknown outcome the caller needs that exact file, because a later attempt records the already-changed value as before.
+function restoreRecord(tool, error) {
+  const details = error.details || {};
+  const requestId = details.requestId || (details.response && details.response.requestId);
+  const lost = error instanceof BridgeUnknownError || error.code === 'INTERRUPTED';
+  if (!tool || tool.operation !== 'plugin.patch' || !lost || typeof requestId !== 'string') return {};
+  return { restoreRecord: `runtime/snapshots/${requestId.replace(/-/g, '')}.plugin.json` };
+}
+
+function errorPayload(error, tool) {
+  if (error instanceof BridgeUnknownError) return { code: 'UNKNOWN', message: error.message, retrySafe: false, details: error.details, ...restoreRecord(tool, error) };
   if (error instanceof BridgeError) {
-    return { code: error.code, message: error.message, retrySafe: error.code === 'NOT_EXECUTED' || error.code === 'BRIDGE_UNAVAILABLE', ...(error.details && !error.details.response ? { details: error.details } : {}) };
+    return { code: error.code, message: error.message, retrySafe: error.code === 'NOT_EXECUTED' || error.code === 'BRIDGE_UNAVAILABLE', ...(error.details && !error.details.response ? { details: error.details } : {}), ...restoreRecord(tool, error) };
   }
   return { code: 'INTERNAL', message: error && error.message ? error.message : String(error), retrySafe: false };
 }
@@ -202,7 +213,7 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
       registerImage(name, data);
       if (name === 'warudo_ui_capture') uiLegend = legendFrom(data) ?? uiLegend;
     } catch (error) {
-      return { isError: true, content: [textContent(errorPayload(error))] };
+      return { isError: true, content: [textContent(errorPayload(error, tool))] };
     }
     const content = [textContent(data)];
     const capturePath = evidencePath(name, data);

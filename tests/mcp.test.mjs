@@ -168,7 +168,7 @@ test('a lease held by another agent is surfaced, not overridden', async () => {
   }
 });
 
-test('plugin settings tools: reads need no lease, a patch takes it and is idempotent, ids are required', async () => {
+test('plugin settings tools: reads need no lease, a patch takes it, ids are required', async () => {
   const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
   assert.equal(byName.warudo_plugin_list.needsLease, false);
   assert.equal(byName.warudo_plugin_fields.needsLease, false);
@@ -199,6 +199,35 @@ test('plugin settings tools: reads need no lease, a patch takes it and is idempo
     assert.equal(patched.result.isError, false);
     assert.deepEqual(JSON.parse(patched.result.content[0].text).after, { Enabled: false });
     assert.deepEqual(runtime.seen.slice(2).map((r) => r.operation), ['plugin.patch', 'lease.acquire', 'plugin.patch']);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('plugin patch: a failed save keeps the result ok and the warning and restore reach the agent', async () => {
+  const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
+  assert.match(byName.warudo_plugin_patch.description, /restore/);
+  assert.match(byName.warudo_plugin_patch.description, /NOT restored by scene snapshots/);
+  assert.match(byName.warudo_plugin_patch.description, /top-level unrestorable key/);
+  assert.equal(byName.warudo_plugin_patch.inputSchema.properties.allowUnrestorable.type, 'boolean');
+  assert.match(byName.warudo_plugin_patch.description, /UNRESTORABLE/);
+  assert.match(byName.warudo_plugin_patch.description, /restore is omitted/);
+  assert.match(byName.warudo_plugin_patch.description, /never take the newest record/);
+  const warning = 'PERSIST_FAILED: live value changed but not saved; it reverts on restart';
+  const runtime = await startFakeRuntime({
+    handler: (op, params) => (op === 'plugin.patch'
+      ? { before: { Enabled: true }, after: params.fields, persisted: false, persistError: 'disk full', warning, restore: { pluginId: params.pluginId, fields: { Enabled: true } }, restoreRecord: 'runtime/snapshots/abc.plugin.json', unrestorable: ['Token'] }
+      : { leaseOwner: 'agent-a' }),
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const patched = await call(server, 1, 'tools/call', { name: 'warudo_plugin_patch', arguments: { pluginId: 'Warudo.NiloToon', fields: { Enabled: false } } });
+    assert.equal(patched.result.isError, false);
+    const data = JSON.parse(patched.result.content[0].text);
+    assert.equal(data.warning, warning);
+    assert.deepEqual(data.restore, { pluginId: 'Warudo.NiloToon', fields: { Enabled: true } });
+    assert.equal(data.restoreRecord, 'runtime/snapshots/abc.plugin.json');
+    assert.deepEqual(data.unrestorable, ['Token']);
   } finally {
     await runtime.stop();
   }
@@ -331,6 +360,29 @@ test('a server that took the lease gives it back when its client closes stdin', 
     assert.equal(lease, null);
   } finally {
     child.kill();
+    await runtime.stop();
+  }
+});
+
+test('a plugin patch interrupted by a reload is not retried, so before still holds the original value', async () => {
+  const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
+  assert.equal(byName.warudo_plugin_patch.kind, 'write');
+  assert.equal(byName.warudo_plugin_patch.annotations.idempotentHint, false);
+  const runtime = await startFakeRuntime({
+    handler: (op) => {
+      if (op === 'plugin.patch') throw new Error('INTERRUPTED: the bridge reloaded while the request was running.');
+      return {};
+    },
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const reply = await call(server, 1, 'tools/call', { name: 'warudo_plugin_patch', arguments: { pluginId: 'Warudo.NiloToon', fields: { Enabled: false } } });
+    assert.equal(reply.result.isError, true);
+    const payload = JSON.parse(reply.result.content[0].text);
+    const sent = runtime.seen.find((r) => r.operation === 'plugin.patch');
+    assert.equal(payload.restoreRecord, `runtime/snapshots/${sent.requestId.replace(/-/g, '')}.plugin.json`, 'the error names the record of the request that was lost');
+    assert.equal(runtime.seen.filter((r) => r.operation === 'plugin.patch').length, 1, 'plugin settings are saved to disk, so a second run would report the changed value as before');
+  } finally {
     await runtime.stop();
   }
 });

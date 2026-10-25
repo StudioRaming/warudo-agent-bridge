@@ -40,3 +40,14 @@ test('package, runtime constant and plugin attribute carry the same version', ()
   assert.equal(core.match(/const string Version = "([^"]+)"/)[1], VERSION);
   assert.equal(core.match(/\[PluginType\([^\]]*Version = "([^"]+)"/)[1], VERSION);
 });
+
+test('the restore object the runtime builds is a valid warudo_plugin_patch input', () => {
+  const plugins = fs.readFileSync(new URL('AgentBridgePlugin.Plugins.cs', runtimeDir), 'utf8');
+  const initializer = plugins.match(/var restore = new JObject \{([^}]*)\}/);
+  assert.ok(initializer, 'restore initializer not found');
+  const keys = new Set([...initializer[1].matchAll(/\["(\w+)"\]/g)].map((m) => m[1]));
+  for (const m of plugins.matchAll(/restore\["(\w+)"\]\s*=/g)) keys.add(m[1]);
+  const schema = TOOLS.find((tool) => tool.name === 'warudo_plugin_patch').inputSchema;
+  assert.ok(keys.size >= 3, 'expected pluginId, fields and allowUnrestorable');
+  for (const key of keys) assert.ok(key in schema.properties, `restore.${key} is not an input of warudo_plugin_patch (additionalProperties is false)`);
+});

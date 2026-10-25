@@ -335,7 +335,7 @@ Kind: `read` (read-only). Runtime operation: `resource.list`.
 | --- | --- | --- |
 | [`warudo_plugin_list`](#warudo_plugin_list) | read | List plugins |
 | [`warudo_plugin_fields`](#warudo_plugin_fields) | read | Plugin fields |
-| [`warudo_plugin_patch`](#warudo_plugin_patch) | set | Patch plugin settings |
+| [`warudo_plugin_patch`](#warudo_plugin_patch) | write | Patch plugin settings |
 
 ### warudo_plugin_list
 
@@ -364,14 +364,15 @@ Kind: `read` (read-only). Runtime operation: `plugin.fields`.
 
 ### warudo_plugin_patch
 
-Set Settings-tab fields of a plugin (booleans, numbers, enums, strings, vectors, colors). Validated first and rolled back on failure, like warudo_asset_patch; returns before and after. The change is applied live and saved to Plugins/Data/<id>.json the way the Settings tab saves it. Some settings change the whole renderer: Warudo.NiloToon Enabled switches the render pipeline (true = URP, false = Built-in); the reply carries renderingPipeline before/after so you can see it took effect. WARUDO reports no restart requirement for plugin settings (restartReported is always false), so verify the effect instead of assuming it, and restore the before values when you are done.
+Set Settings-tab fields of a plugin (booleans, numbers, enums, strings, vectors, colors). Validated first and rolled back on failure, like warudo_asset_patch; returns before and after. The change is applied live and saved to Plugins/Data/<id>.json the way the Settings tab saves it. Some settings change the whole renderer: Warudo.NiloToon Enabled switches the render pipeline (true = URP, false = Built-in); the reply carries renderingPipeline before/after so you can see it took effect. WARUDO reports no restart requirement for plugin settings (restartReported is always false), so verify the effect instead of assuming it, and restore the before values when you are done. Plugin settings are saved to disk immediately and are NOT restored by scene snapshots or warudo_scene_restore: when done, patch back by passing the `restore` value of the reply ({ pluginId, fields }) to this tool (the same values are also kept in the file named by restoreRecord, under the bridge home). restore is omitted when no changed field can be restored, and carries allowUnrestorable: true when a restored field currently holds a string the reply cannot show. Fields listed in the top-level unrestorable key could not be reported back as a restorable value (redacted, truncated, out of range, or an asset with no open scene) and must be restored by hand. A patch that would overwrite a string the reply cannot show (redacted or truncated, so its original value would be lost) is refused before anything changes with UNRESTORABLE; pass allowUnrestorable: true to overwrite anyway. After an UNKNOWN or INTERRUPTED outcome the error carries restoreRecord: the before values of the first attempt are in runtime/snapshots/<requestId>.plugin.json of that request (restoreRecord in the error is that exact path); a later attempt writes its own record whose before already holds the new value, so never take the newest record. If the save fails the reply stays ok but carries warning "PERSIST_FAILED: live value changed but not saved; it reverts on restart" (persisted=false). Asset-typed fields need an open scene (NO_SCENE otherwise). Not retried automatically: after an UNKNOWN outcome, read the plugin back with warudo_plugin_fields before patching again, because a second run reports the already-changed value as before.
 
-Kind: `set` (changes WARUDO (absolute values, safe to repeat)). Runtime operation: `plugin.patch`.
+Kind: `write` (changes WARUDO). Runtime operation: `plugin.patch`.
 
 | Parameter | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `pluginId` | string | yes | Plugin type id (e.g. "Warudo.NiloToon", "Warudo.Core") or plugin entity id, both from warudo_plugin_list. |
 | `fields` | object | yes | Field name (dotted path for nested data, e.g. "LeftHandIK.Enabled") to new value. |
+| `allowUnrestorable` | boolean |  | Overwrite strings whose current value the reply cannot show (redacted or truncated). Default false: such a patch fails with UNRESTORABLE. |
 
 ## Characters
 
