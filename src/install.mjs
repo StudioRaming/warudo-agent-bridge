@@ -120,10 +120,18 @@ function moveToBackup(target, backupRoot, label, movedFrom = target) {
 // WARUDO watches Playground for *.cs events and recompiles everything once per event.
 // A folder rename is not a *.cs event, so folders leave Playground by one rename to a
 // staging area on the same volume (outside Playground) and are backed up from there.
+const stagingPath = (layout) => path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+
 function stagingDir(layout) {
-  const dir = path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+  const dir = stagingPath(layout);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+// The staging folder sits in WARUDO's own install folder, so it goes once it is empty again (every use moves
+// its entry on). One that still holds something, such as a parked folder whose backup failed, stays.
+function releaseStaging(layout) {
+  try { fs.rmdirSync(stagingPath(layout)); } catch { /* absent, not empty, or in use: leave it */ }
 }
 
 function moveOutOfPlayground(folder, layout, backupRoot, label) {
@@ -179,6 +187,7 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
     fs.writeFileSync(staged, bundle, 'utf8');
     fs.renameSync(staged, targetFile);
   }
+  releaseStaging(layout);
   const strays = findStrayCopies(layout.playground, target);
   return { target: targetFile, changed: !unchanged, previousVersion, version: runtimeVersionOf(target), backups: moved.map((m) => m.backup).filter(Boolean), fallbacks: moved.filter((m) => m.fallback).length, strays };
 }
@@ -187,8 +196,9 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
 // loaded until WARUDO restarts, instead of forcing a recompile of everyone's Playground scripts.
 export function removeRuntime(layout, backupRoot) {
   const target = path.join(layout.playground, PLAYGROUND_FOLDER);
-  if (!fs.existsSync(target)) return null;
-  return moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)).backup;
+  const backup = fs.existsSync(target) ? moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)).backup : null;
+  releaseStaging(layout);
+  return backup;
 }
 
 // Another AgentBridgePlugin outside our folder breaks compilation. Report it; never delete user files we do not own.

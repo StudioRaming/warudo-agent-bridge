@@ -61,6 +61,8 @@
 - `warudo_asset_patch`, `warudo_node_patch` and `warudo_character_ik_set` also put back the field whose write failed, and report it under `rollbackFailures` if it still differs from its earlier value.
 - `warudo_asset_add` removes the new asset again when naming it or setting its source fails, and its `ASSET_ADD_FAILED` error names the recovery snapshot.
 - Tool descriptions match what the runtime does: `warudo_camera_restore` says to pass `worldPosition`/`worldRotation` from `warudo_camera_get` as `position`/`rotation` (passing the read result as it is failed), `warudo_asset_types` says `warudo_asset_add` takes only `userModifiable` types, and the server instructions treat `INTERRUPTED` like `UNKNOWN`.
+- CLI `call --params-file` / `--params-stdin`: a file in the ANSI code page (Windows PowerShell 5.1 `Set-Content` on a Korean or Japanese PC) is rejected instead of writing its non-ASCII text into WARUDO as U+FFFD, and UTF-16 files (5.1 `Out-File`) are read. The help notes that 5.1 pipes non-ASCII text to `--params-stdin` as `?` unless `$OutputEncoding` is UTF-8.
+- Install and uninstall no longer leave an empty `Warudo_Data\.warudo-agent-bridge-staging` folder in the WARUDO install folder; the next install or uninstall also removes the one earlier versions left.
 - Check resolved screenshot evidence paths before reading PNGs, rejecting file symlinks or directory junctions that point outside the evidence directory.
 - Validate install/uninstall client selections before changing files, runtime installation, or client registrations. Unknown client names now fail before any external effects.
 - Reject a missing CLI option value before it can consume another flag such as `--skip-runtime`; dash-leading literal values can use `--name=VALUE`.

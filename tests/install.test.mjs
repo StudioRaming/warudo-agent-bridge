@@ -8,7 +8,7 @@ import test from 'node:test';
 import { parseLibraryFolders, findWarudo, warudoLayout, readRegistryStrings } from '../src/warudo-locate.mjs';
 import { bridgeHome } from '../src/paths.mjs';
 import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer, registerClient, unregisterClient, writeAtomic } from '../src/clients.mjs';
-import { installRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
+import { installRuntime, removeRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
 import { removeTemp } from './helpers/temp.mjs';
 
@@ -285,4 +285,16 @@ test('a symlinked config is written through the link, which stays a link', (t) =
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('install and uninstall leave no staging folder in the WARUDO install folder', async () => {
+  const base = temp();
+  const layout = warudoLayout(fakeWarudo(base));
+  const staging = path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+  installRuntime(layout, { backupRoot: path.join(base, 'b1') });
+  assert.equal(fs.existsSync(staging), false, 'after install');
+  fs.mkdirSync(staging); // the empty folder 0.2.0 and earlier left behind
+  assert.ok(removeRuntime(layout, path.join(base, 'b2')));
+  assert.equal(fs.existsSync(staging), false, 'after uninstall');
+  await fs.promises.rm(base, { recursive: true, force: true });
 });
