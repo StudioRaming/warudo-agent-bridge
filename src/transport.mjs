@@ -183,11 +183,21 @@ export async function request(operation, params = {}, options = {}) {
   } catch (error) {
     const neverRan = error instanceof BridgeError && error.code === 'NOT_EXECUTED';
     if (!((retry && neverRan) || (idempotent && error instanceof BridgeUnknownError))) throw error;
-    return requestOnce(operation, params, options);
+    const again = await requestOnce(operation, params, options);
+    return neverRan ? again : markRetriedAfterUnknown(again);
   }
   const failure = response.ok === false ? String(response.error || '') : '';
-  if ((retry && REJECTED_BEFORE_RUN.test(failure)) || (idempotent && /^INTERRUPTED:/.test(failure))) return requestOnce(operation, params, options);
+  if (retry && REJECTED_BEFORE_RUN.test(failure)) return requestOnce(operation, params, options);
+  if (idempotent && /^INTERRUPTED:/.test(failure)) return markRetriedAfterUnknown(await requestOnce(operation, params, options));
   return response;
+}
+
+// The first attempt of a retry after an unknown outcome may already have applied the change, so the
+// retry's before can show the new values. Say so where the caller looks for values to restore.
+function markRetriedAfterUnknown(response) {
+  const data = response && response.ok !== false ? response.data : null;
+  if (!data || typeof data !== 'object' || Array.isArray(data) || !('before' in data)) return response;
+  return { ...response, data: { ...data, retriedAfterUnknown: true, beforeNote: 'Retried after an unknown outcome: the first attempt may already have applied this change, so before may show the new values. Restore from values you read before the call.' } };
 }
 
 async function requestOnce(operation, params = {}, options = {}) {

@@ -102,6 +102,30 @@ test('a write takes the free lease automatically and retries once', async () => 
   }
 });
 
+test('a set retried after an interrupted run says its before may already hold the new values', async () => {
+  let attempts = 0;
+  const runtime = await startFakeRuntime({
+    handler: (op, params) => {
+      if (op !== 'asset.patch') return {};
+      attempts += 1;
+      // The first run applied the change, then the bridge reloaded before it could answer.
+      if (attempts === 1) throw new Error('INTERRUPTED: the bridge reloaded while the request was running.');
+      return { before: params.fields, after: params.fields };
+    },
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const reply = await call(server, 1, 'tools/call', { name: 'warudo_asset_patch', arguments: { assetId: '0d7c3c52-3f5e-4a43-9d7e-3f2b4c1a9e10', fields: { Enabled: false } } });
+    assert.equal(reply.result.isError, false);
+    const data = JSON.parse(reply.result.content[0].text);
+    assert.equal(attempts, 2, 'asset.patch is an absolute-value write, so it is retried once');
+    assert.equal(data.retriedAfterUnknown, true);
+    assert.match(data.beforeNote, /before may show the new values/);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('a lease held by another agent is surfaced, not overridden', async () => {
   const runtime = await startFakeRuntime({
     handler: (op) => {

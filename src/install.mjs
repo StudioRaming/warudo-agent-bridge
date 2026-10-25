@@ -319,9 +319,10 @@ export function uninstall(options = {}) {
   const report = { home, backups: backupRoot };
   const layout = findWarudo({ explicit: options.warudo });
   report.runtime = layout ? { removed: removeRuntime(layout, backupRoot), note: 'Restart WARUDO to unload the bridge.' } : 'warudo-not-found';
-  report.clients = resolveClients(options.clients || 'auto', { ...detectClients() }).map((client) => unregisterClient(client, { backupDir: path.join(backupRoot, 'client-configs') }));
+  report.clients = resolveClients(options.clients || 'auto', options.clients === 'none' ? {} : { ...detectClients() }).map((client) => unregisterClient(client, { backupDir: path.join(backupRoot, 'client-configs') }));
   if (options.purge) {
-    for (const entry of fs.readdirSync(home)) {
+    // Nothing may have created the home (no runtime or client to back up); the report still has to come back.
+    for (const entry of fs.existsSync(home) ? fs.readdirSync(home) : []) {
       if (entry !== 'backups') removeTree(path.join(home, entry));
     }
     report.purged = true;
