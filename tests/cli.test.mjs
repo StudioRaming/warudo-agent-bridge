@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import { main, parseArgs, decodeParams } from '../src/cli.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 async function capture(argv) {
   const write = process.stdout.write;
@@ -78,6 +79,6 @@ test('install exits 1 when a client registration failed, and still prints the re
     t.mock.restoreAll();
     syncBuiltinESMExports();
     if (saved === undefined) delete process.env.APPDATA; else process.env.APPDATA = saved;
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });

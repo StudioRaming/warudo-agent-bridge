@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { uninstall } from '../src/install.mjs';
 import { main } from '../src/cli.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 test('uninstall --purge returns its report when the home was never created', () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-uninstall-'));
@@ -15,7 +16,7 @@ test('uninstall --purge returns its report when the home was never created', () 
     assert.equal(report.purged, true);
     assert.equal(report.runtime, 'warudo-not-found');
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTemp(scratch);
   }
 });
 
@@ -55,7 +56,7 @@ test('uninstall --purge refuses a folder that is not a bridge home, before anyth
     assert.equal(fs.existsSync(path.join(home, 'config.json')), true);
     assert.equal(fs.existsSync(path.join(playground, 'WarudoAgentBridge.cs')), true, 'the runtime was not removed either');
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTemp(scratch);
   }
 });
 
@@ -73,7 +74,7 @@ test('uninstall --purge empties a bridge home except backups, for each marker', 
       assert.equal(report.purged, true, label);
       assert.deepEqual(fs.readdirSync(home), ['backups'], label);
     } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
+      removeTemp(scratch);
     }
   }
 });
@@ -83,6 +84,6 @@ test('uninstall --purge refuses an app/package.json that belongs to another pack
   try {
     assert.throws(() => uninstall({ home, warudo: path.join(scratch, 'no-warudo'), clients: 'none', purge: true }), /PURGE_REFUSED/);
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTemp(scratch);
   }
 });

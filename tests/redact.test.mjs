@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeTemp } from './helpers/temp.mjs';
 
 const core = fs.readFileSync(new URL('../runtime/AgentBridgePlugin.cs', import.meta.url), 'utf8');
 
@@ -28,7 +29,7 @@ function redact(messages) {
     const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8' });
     return JSON.parse(output.trim().split(/\r?\n/).pop());
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 }
 

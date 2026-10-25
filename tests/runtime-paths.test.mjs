@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { removeTemp } from './helpers/temp.mjs';
 
 const pose = fs.readFileSync(new URL('../runtime/AgentBridgePlugin.Pose.cs', import.meta.url), 'utf8');
 const character = fs.readFileSync(new URL('../runtime/AgentBridgePlugin.Character.cs', import.meta.url), 'utf8');
@@ -39,7 +40,7 @@ function runChecks(calls) {
     const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], { encoding: 'utf8' });
     return JSON.parse(output.trim().split(/\r?\n/).pop()).map((row) => (Array.isArray(row) ? row[0] : row));
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 }
 

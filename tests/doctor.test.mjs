@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { install, doctor, mcpSelfTest } from '../src/install.mjs';
 import { writeFakeApp, fakePidOf, isAlive } from './helpers/fake-mcp-app.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'wab-doctor-'));
 const find = (result, name) => result.checks.find((check) => check.name === name);
@@ -24,7 +25,7 @@ test('self-test fails an app whose tools/list lacks ttlMs and cacheScope, and le
   assert.match(result.detail, /ttlMs/);
   assert.ok(Date.now() - started < 4000);
   assert.ok(await waitDead(fakePidOf(home)), 'child was killed');
-  fs.rmSync(home, { recursive: true, force: true });
+  removeTemp(home);
 });
 
 test('self-test accepts a server with cache fields and a 2025-06-18 initialize', async () => {
@@ -34,7 +35,7 @@ test('self-test accepts a server with cache fields and a 2025-06-18 initialize',
   assert.equal(result.ok, true, result.detail);
   assert.deepEqual(result.tools, ['warudo_status']);
   assert.ok(await waitDead(fakePidOf(home)));
-  fs.rmSync(home, { recursive: true, force: true });
+  removeTemp(home);
 });
 
 test('self-test gives up on a silent server at the timeout and kills it', async () => {
@@ -46,7 +47,7 @@ test('self-test gives up on a silent server at the timeout and kills it', async 
   assert.match(result.detail, /700 ms/);
   assert.ok(Date.now() - started < 4000);
   assert.ok(await waitDead(fakePidOf(home)), 'hung child was killed');
-  fs.rmSync(home, { recursive: true, force: true });
+  removeTemp(home);
 });
 
 test('doctor reports FAIL for the regressed app and exits not-ok', async () => {
@@ -56,7 +57,7 @@ test('doctor reports FAIL for the regressed app and exits not-ok', async () => {
   assert.equal(find(result, 'mcp self-test').ok, false);
   assert.equal(result.ok, false);
   assert.equal(find(result, 'app matches receipt').ok, null, 'no receipt yet: informational');
-  fs.rmSync(home, { recursive: true, force: true });
+  removeTemp(home);
 });
 
 test('doctor passes the self-test for a fresh install and notices a hand edit afterwards', async () => {
@@ -70,5 +71,5 @@ test('doctor passes the self-test for a fresh install and notices a hand edit af
   result = await doctor({ home });
   assert.equal(find(result, 'app matches receipt').ok, false);
   assert.equal(result.ok, false);
-  fs.rmSync(home, { recursive: true, force: true });
+  removeTemp(home);
 });

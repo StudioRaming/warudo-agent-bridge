@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { findWarudo } from '../src/warudo-locate.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 function library(base, name, { executable }) {
   const root = path.join(base, name, 'steamapps', 'common', 'Warudo');
@@ -18,7 +19,7 @@ test('an installed WARUDO wins over a folder an uninstall left in an earlier Ste
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-locate-'));
   t.after(() => {
     if (saved !== undefined) process.env.WARUDO_PATH = saved;
-    fs.rmSync(base, { recursive: true, force: true });
+    removeTemp(base);
   });
   const steam = path.join(base, 'Steam');
   const leftover = library(base, 'Steam', { executable: false });
@@ -29,6 +30,6 @@ test('an installed WARUDO wins over a folder an uninstall left in an earlier Ste
   assert.equal(findWarudo({ steamRoots: [steam] }).root, installed);
 
   // With no Warudo.exe anywhere the first folder is still reported, as before.
-  fs.rmSync(path.join(installed, 'Warudo.exe'));
+  removeTemp(path.join(installed, 'Warudo.exe'));
   assert.equal(findWarudo({ steamRoots: [steam] }).root, leftover);
 });

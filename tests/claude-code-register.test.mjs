@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { registerClient } from '../src/clients.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 // A fake claude CLI: the bridge is already registered, remove works, add fails. PATH holds only the fake,
 // so the real Claude Code CLI on this machine is never reached.
@@ -31,7 +32,7 @@ test('a failed claude mcp add after removing the old entry keeps a record and gi
     assert.match(fs.readFileSync(log, 'utf8'), /mcp remove warudo-agent-bridge -s user/);
   } finally {
     process.env.PATH = savedPath;
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTemp(scratch);
   }
 });
 
@@ -54,6 +55,6 @@ test('a successful re-registration says only the command was carried over and wh
     assert.match(fs.readFileSync(path.join(backupDir, 'claude-code-mcp-get.txt'), 'utf8'), /WARUDO_AGENT_BRIDGE_HOME=D:/);
   } finally {
     process.env.PATH = savedPath;
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeTemp(scratch);
   }
 });

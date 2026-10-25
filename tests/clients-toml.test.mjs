@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { registerClient, removeCodexServer, unregisterClient, upsertCodexServer } from '../src/clients.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 for (const line of ['# document """ syntax', "# document ''' syntax", 'model = "x" # """', 'note = \'"""\'', "note = \"'''\""]) {
   test('quote markers outside multiline strings do not hide tables: ' + line, () => {
@@ -87,7 +88,7 @@ for (const [label, text] of [
       assert.equal(unregisterClient('codex', { backupDir: path.join(dir, 'bk') }).status, 'failed');
     } finally {
       if (saved === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = saved;
-      fs.rmSync(dir, { recursive: true, force: true });
+      removeTemp(dir);
     }
   });
 }

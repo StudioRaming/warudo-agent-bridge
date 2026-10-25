@@ -350,7 +350,7 @@ test('a JSON config with a BOM is read; one with comments or trailing commas is 
     }
   } finally {
     if (saved === undefined) delete process.env.APPDATA; else process.env.APPDATA = saved;
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -363,7 +363,7 @@ test('a failed config write leaves no temp file behind', () => {
     assert.throws(() => writeAtomic(target, '{}'));
     assert.deepEqual(fs.readdirSync(dir), ['config.json']);
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -385,7 +385,7 @@ test('a symlinked config is written through the link, which stays a link', (t) =
     assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
     assert.equal(fs.readFileSync(real, 'utf8'), '{"a":1}');
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeTemp(dir);
   }
 });
 
@@ -417,13 +417,13 @@ test('installSource reports the commit and whether the git tree is dirty', () =>
   assert.equal(dirty.dirty, true);
   assert.equal(dirty.dirtyFiles, 2);
   assert.equal(dirty.commit, clean.commit);
-  fs.rmSync(repo, { recursive: true, force: true });
+  removeTemp(repo);
 });
 
 test('a folder without .git is a package source with no commit', () => {
   const dir = temp();
   assert.deepEqual(installSource(dir), { kind: 'package', root: dir, commit: null, dirty: false, dirtyFiles: 0 });
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeTemp(dir);
 });
 
 test('the install receipt records the source and hashes of what was installed', () => {
@@ -442,7 +442,7 @@ test('the install receipt records the source and hashes of what was installed', 
   fs.appendFileSync(path.join(home, 'app', 'src', 'version.mjs'), '// hand edit');
   assert.notEqual(hashTree(path.join(home, 'app', 'src')), before);
   assert.notEqual(appHashOf(path.join(home, 'app')), receipt.appHash);
-  fs.rmSync(home, { recursive: true, force: true });
+  removeTemp(home);
 });
 
 test('an unreadable file under app/src gives a null hash instead of throwing', () => {
@@ -454,7 +454,7 @@ test('an unreadable file under app/src gives a null hash instead of throwing', (
   const locked = (file) => { if (file.endsWith('a.mjs')) throw Object.assign(new Error('locked'), { code: 'EBUSY' }); return fs.readFileSync(file); };
   assert.equal(hashTree(path.join(app, 'src'), locked), null);
   assert.equal(appHashOf(app, locked), null);
-  fs.rmSync(app, { recursive: true, force: true });
+  removeTemp(app);
 });
 
 test('the app hash changes when package.json or a runtime file changes', () => {
@@ -469,7 +469,7 @@ test('the app hash changes when package.json or a runtime file changes', () => {
   assert.equal(appHashOf(app), before);
   fs.writeFileSync(path.join(app, 'runtime', 'AgentBridgePlugin.cs'), 'new');
   assert.notEqual(appHashOf(app), before);
-  fs.rmSync(app, { recursive: true, force: true });
+  removeTemp(app);
 });
 
 test('a folder that cannot be listed gives a null hash, and a missing top-level folder still hashes', () => {
@@ -482,5 +482,5 @@ test('a folder that cannot be listed gives a null hash, and a missing top-level 
   };
   assert.equal(hashTree(path.join(app, 'src'), undefined, denied), null);
   assert.match(hashTree(path.join(app, 'missing')), /^[0-9a-f]{64}$/);
-  fs.rmSync(app, { recursive: true, force: true });
+  removeTemp(app);
 });

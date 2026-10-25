@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { cmdPath, writeLaunchers } from '../src/install.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 test('a non-ASCII path goes into a .cmd launcher through an environment variable', () => {
   const env = { USERPROFILE: 'C:\\Users\\라밍', LOCALAPPDATA: 'C:\\Users\\라밍\\AppData\\Local' };
@@ -35,6 +36,6 @@ test('launchers in a non-ASCII home start the CLI with the arguments intact', { 
     assert.deepEqual(run({ USERPROFILE: home }), ['status', 'two words'], 'through %USERPROFILE%');
     assert.deepEqual(run({ USERPROFILE: '', LOCALAPPDATA: '', APPDATA: '' }), ['status', 'two words'], 'through the launcher folder');
   } finally {
-    fs.rmSync(base, { recursive: true, force: true });
+    removeTemp(base);
   }
 });
