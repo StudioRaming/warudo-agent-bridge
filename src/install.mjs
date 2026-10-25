@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bridgeHome, appDir, backupsDir, configPath, runtimeDir, timestamp } from './paths.mjs';
 import { findWarudo } from './warudo-locate.mjs';
@@ -7,6 +9,7 @@ import { CLIENT_IDS, detectClients, registerClient, unregisterClient, registrati
 import { readHeartbeat } from './transport.mjs';
 import { bundleRuntime, RUNTIME_FILE } from './runtime-bundle.mjs';
 import { VERSION } from './version.mjs';
+import { TOOLS } from './tools.mjs';
 
 export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLAYGROUND_FOLDER = 'WarudoAgentBridge';
@@ -33,6 +36,78 @@ export function runtimeVersionOf(dir) {
   }
   return null;
 }
+
+// Where this install came from. A PC without git (or an npm install without .git) still installs.
+export function installSource(root = PACKAGE_ROOT) {
+  if (!fs.existsSync(path.join(root, '.git'))) return { kind: 'package', root, commit: null, dirty: false, dirtyFiles: 0 };
+  const git = (args) => execFileSync('git', ['--no-optional-locks', '-C', root, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  try {
+    const commit = git(['rev-parse', 'HEAD']).trim() || null;
+    const dirtyFiles = git(['status', '--porcelain']).split('\n').filter((line) => line.trim()).length;
+    return { kind: 'git', root, commit, dirty: dirtyFiles > 0, dirtyFiles };
+  } catch {
+    return { kind: 'git', root, commit: null, dirty: null, dirtyFiles: null };
+  }
+}
+
+// One sha256 over the sorted relative paths and contents of a folder.
+// Returns null when a folder or file cannot be read (for example EPERM or locked by antivirus), so install never
+// half-finishes and doctor never compares a partial tree. A missing top-level folder hashes as empty.
+export function hashTree(dir, read = fs.readFileSync, readdir = fs.readdirSync) {
+  const hash = crypto.createHash('sha256');
+  const files = [];
+  let unreadable = false;
+  const walk = (current, prefix) => {
+    let entries = [];
+    try {
+      entries = readdir(current, { withFileTypes: true });
+    } catch (error) {
+      if (current === dir && error.code === 'ENOENT') return;
+      unreadable = true;
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) walk(path.join(current, entry.name), `${prefix}${entry.name}/`);
+      else if (entry.isFile()) files.push({ rel: `${prefix}${entry.name}`, full: path.join(current, entry.name) });
+    }
+  };
+  walk(dir, '');
+  if (unreadable) return null;
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  for (const file of files) {
+    let content;
+    try { content = read(file.full); } catch { return null; }
+    hash.update(`${file.rel}\0`).update(content).update('\0');
+  }
+  return hash.digest('hex');
+}
+
+// One hash over the installed app: each APP_ENTRIES item that exists in the app folder, in APP_ENTRIES order.
+// installApp copies only APP_ENTRIES and doctor hashes the same installed folder, so a missing entry is skipped on
+// both sides. A folder entry is hashed with hashTree, a file entry by its bytes.
+// Returns null when any existing entry cannot be read.
+export function appHashOf(app, read = fs.readFileSync) {
+  const parts = [];
+  for (const name of APP_ENTRIES) {
+    const full = path.join(app, name);
+    if (!fs.existsSync(full)) continue;
+    let hash;
+    try {
+      hash = fs.statSync(full).isDirectory()
+        ? hashTree(full, read)
+        : crypto.createHash('sha256').update(read(full)).digest('hex');
+    } catch {
+      return null;
+    }
+    if (hash === null) return null;
+    parts.push(`${name}:${hash}`);
+  }
+  return crypto.createHash('sha256').update(parts.join('\n')).digest('hex');
+}
+
+const fileHash = (file) => {
+  try { return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { return null; }
+};
 
 // Not fs.cpSync or fs.rmSync: on Windows they end the process with no message when the path holds CJK letters
 // (Node 22.21 cpSync 0xC0000005, Node 24.11 both 0xC0000409; fine in 24.19), and the home sits in the user's
@@ -360,7 +435,9 @@ export function install(options = {}) {
   const report = { version: VERSION, home, backups: backupRoot };
 
   report.legacyMigrated = migrateLegacyHome(home, backupRoot);
+  report.source = installSource();
   report.app = installApp(home, backupRoot);
+  report.appHash = appHashOf(report.app.target);
   writeLaunchers(home);
   if (!fs.existsSync(configPath(home))) {
     fs.copyFileSync(path.join(PACKAGE_ROOT, 'config.example.json'), configPath(home));
@@ -380,6 +457,8 @@ export function install(options = {}) {
   } else {
     report.runtime = { status: 'skipped' };
   }
+  // Only a runtime file this install actually wrote or verified gets a hash.
+  report.runtimeHash = report.runtime.status === 'installed' || report.runtime.status === 'unchanged' ? fileHash(report.runtime.target) : null;
 
   const entry = mcpEntry(home);
   const detected = detectClients();
@@ -422,6 +501,71 @@ export function uninstall(options = {}) {
   return report;
 }
 
+// A cold Windows start with a Defender scan can pass 5 s, so the default is 10 s.
+const SELF_TEST_TIMEOUT_MS = Number(process.env.WARUDO_AGENT_BRIDGE_SELF_TEST_TIMEOUT_MS) || 10000;
+
+// Starts the installed MCP server and asks what a client would ask: a 2026-07-28 tools/list and a
+// 2025-06-18 initialize. The child never touches WARUDO for these. Always killed after the timeout (10 s by default).
+export function mcpSelfTest(entry, { home, timeoutMs = SELF_TEST_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    const replies = new Map();
+    let settled = false;
+    let timer = null;
+    let child = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child) { child.stdin.destroy(); child.kill(); }
+      resolve(result);
+    };
+    const check = () => {
+      const list = replies.get(1);
+      const init = replies.get(2);
+      if (!list || !init) return;
+      const tools = list.result && list.result.tools;
+      if (list.error || !Array.isArray(tools) || tools.length === 0) return finish({ ok: false, detail: `tools/list returned ${list.error ? `error ${list.error.message}` : 'no tools'} under 2026-07-28` });
+      if (!Number.isInteger(list.result.ttlMs) || list.result.ttlMs < 0) return finish({ ok: false, detail: `tools/list under 2026-07-28 lacks a valid ttlMs (${JSON.stringify(list.result.ttlMs)}); Claude Code drops every tool` });
+      if (!['public', 'private'].includes(list.result.cacheScope)) return finish({ ok: false, detail: `tools/list under 2026-07-28 lacks a valid cacheScope (${JSON.stringify(list.result.cacheScope)}); Claude Code drops every tool` });
+      if (init.error || !init.result || !init.result.protocolVersion) return finish({ ok: false, detail: `initialize 2025-06-18 failed${init.error ? `: ${init.error.message}` : ''}` });
+      finish({ ok: true, detail: `${tools.length} tools, ttlMs ${list.result.ttlMs}, cacheScope ${list.result.cacheScope}; initialize 2025-06-18 -> ${init.result.protocolVersion}`, tools: tools.map((tool) => tool.name) });
+    };
+    try {
+      child = spawn(process.execPath, [entry, 'mcp'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: home ? { ...process.env, WARUDO_AGENT_BRIDGE_HOME: home } : process.env });
+    } catch (error) {
+      finish({ ok: false, detail: `cannot start ${entry}: ${error.message}` });
+      return;
+    }
+    timer = setTimeout(() => finish({ ok: false, detail: `no complete reply within ${timeoutMs} ms` }), timeoutMs);
+    child.on('error', (error) => finish({ ok: false, detail: `cannot start ${entry}: ${error.message}` }));
+    child.on('close', (code) => finish({ ok: false, detail: `server exited early (code ${code})` }));
+    child.stdin.on('error', () => { /* the exit handler reports it */ });
+    let buffered = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      buffered += chunk;
+      let newline;
+      while ((newline = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (!line) continue;
+        try {
+          const message = JSON.parse(line);
+          if (message && message.id !== undefined) replies.set(message.id, message);
+        } catch { /* not a JSON-RPC line */ }
+      }
+      check();
+    });
+    const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+    send({ id: 1, method: 'tools/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } });
+    send({ id: 2, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'warudo-agent-bridge-doctor', version: VERSION } } });
+  });
+}
+
+function readReceipt(home) {
+  try { return JSON.parse(fs.readFileSync(path.join(home, 'install-receipt.json'), 'utf8')); } catch { return null; }
+}
+
 export async function doctor(options = {}) {
   const home = bridgeHome(options.home);
   const checks = [];
@@ -433,6 +577,32 @@ export async function doctor(options = {}) {
     try { return JSON.parse(fs.readFileSync(path.join(appDir(home), 'package.json'), 'utf8')).version; } catch { return null; }
   })();
   add('app', appVersion !== null, appVersion ? `${appVersion} at ${appDir(home)}` : 'not installed; run install');
+  const receipt = readReceipt(home);
+  const source = receipt && receipt.source;
+  if (source) add('install source', null, `${source.kind}${source.commit ? ` ${source.commit.slice(0, 7)}` : ''}${source.dirty === true ? `, dirty (${source.dirtyFiles} files)` : source.dirty === false ? ', clean' : ''} from ${source.root}`);
+  else add('install source', null, receipt ? 'not recorded (installed before receipts kept a source); run install' : 'no install receipt');
+  if (appVersion !== null) {
+    const current = receipt && receipt.appHash ? appHashOf(appDir(home)) : null;
+    if (receipt && receipt.appHash && current === null) {
+      add('app matches receipt', null, 'cannot read every file in the installed app, cannot compare');
+    } else if (receipt && receipt.appHash) {
+      add('app matches receipt', current === receipt.appHash, current === receipt.appHash ? `installed app hash ${current.slice(0, 12)}` : `installed app changed after install (receipt ${receipt.appHash.slice(0, 12)}, now ${current.slice(0, 12)}); run install`);
+    } else {
+      add('app matches receipt', null, 'receipt has no appHash, cannot compare; run install to record it');
+    }
+    const entry = path.join(appDir(home), 'bin', 'warudo-agent-bridge.mjs');
+    if (fs.existsSync(entry)) {
+      const selfTest = await mcpSelfTest(entry, { home });
+      add('mcp self-test', selfTest.ok, selfTest.detail);
+      if (selfTest.ok && !samePath(PACKAGE_ROOT, appDir(home))) {
+        const ours = TOOLS.map((tool) => tool.name);
+        const same = ours.length === selfTest.tools.length && ours.every((name) => selfTest.tools.includes(name));
+        if (!same) add('tool list', null, `installed app has ${selfTest.tools.length} tools, this package has ${ours.length}`);
+      }
+    } else {
+      add('mcp self-test', false, `${entry} is missing; run install`);
+    }
+  }
   try {
     const config = JSON.parse(fs.readFileSync(configPath(home), 'utf8'));
     add('config', true, `${configPath(home)} (componentCall.allow: ${(config.componentCall && config.componentCall.allow || []).length} entries)`);

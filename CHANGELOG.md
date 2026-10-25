@@ -44,6 +44,9 @@
 - The runtime reports the `plugin-settings` feature, so a newer MCP server can tell whether the installed runtime has these operations.
 ### Added
 - `warudo_object_magica` (`object.magica`): read-only MagicaCloth2 state under an object (settings, root bones, process status, team, end-bone pose) for comparing a BoneCloth that does not move with one that does.
+### Added
+- `install` records where it installed from (`source`: git commit, dirty state or npm package) plus `appHash` and `runtimeHash` in `install-receipt.json`, and warns when it installs uncommitted changes.
+- `doctor` shows the install source, checks that the installed app still matches the receipt (`app matches receipt`), and starts the installed MCP server to verify tools/list under 2026-07-28 (`ttlMs`, `cacheScope`) and a 2025-06-18 initialize (`mcp self-test`, 10 s limit, `WARUDO_AGENT_BRIDGE_SELF_TEST_TIMEOUT_MS` to change it). An installed app that clients would reject is now a `FAIL` instead of all `OK`.
 
 ### Fixed
 - Runtime: an access-denied error while saving a request result (response, `commands.jsonl`, `.claimed` cleanup) no longer leaves the bridge busy forever; each step is guarded separately and busy is always released. `commands.jsonl` rotation now happens on the main thread right before an append instead of copy-then-truncate on a thread pool, so no log line is lost. The cleanup report field `commandLogRotated` is renamed `commandLogRotationScheduled` because rotation now happens on the next append. A request whose response could not be written keeps its `.claimed` file so a restart answers INTERRUPTED.

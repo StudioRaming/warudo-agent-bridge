@@ -325,7 +325,7 @@ Cursor は `%USERPROFILE%\.cursor\mcp.json` に自動登録されます。他の
 npx --yes @studioraming/warudo-agent-bridge@latest doctor
 ```
 
-`FAIL` の行が原因です（`INFO` の行は参考情報なので問題ではありません）。解決しなければその結果を貼り付けて[イシュー](https://github.com/StudioRaming/warudo-agent-bridge/issues)として報告してください。
+`FAIL` の行が原因です（`INFO` の行は参考情報なので問題ではありません）。`doctor` はインストール済みの MCP サーバーを一瞬起動してツール一覧を AI アプリが受け付ける形式か確認し（`mcp self-test`）、インストール後に手でコピー・変更されたファイルがあれば `app matches receipt` で知らせます。解決しなければその結果を貼り付けて[イシュー](https://github.com/StudioRaming/warudo-agent-bridge/issues)として報告してください。
 
 ## 詳細情報（上級者向け）
 

@@ -5,10 +5,11 @@ import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { parseLibraryFolders, findWarudo, warudoLayout, readRegistryStrings } from '../src/warudo-locate.mjs';
 import { bridgeHome } from '../src/paths.mjs';
 import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer, registerClient, unregisterClient, writeAtomic } from '../src/clients.mjs';
-import { installRuntime, removeRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
+import { install, installSource, appHashOf, hashTree, installRuntime, removeRuntime, PACKAGE_ROOT, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
 import { removeTemp } from './helpers/temp.mjs';
 
@@ -398,4 +399,88 @@ test('install and uninstall leave no staging folder in the WARUDO install folder
   assert.ok(removeRuntime(layout, path.join(base, 'b2')));
   assert.equal(fs.existsSync(staging), false, 'after uninstall');
   await fs.promises.rm(base, { recursive: true, force: true });
+});
+
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).trim();
+
+test('installSource reports the commit and whether the git tree is dirty', () => {
+  const repo = temp();
+  git(repo, 'init', '-q');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'one');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'first');
+  const clean = installSource(repo);
+  assert.deepEqual(clean, { kind: 'git', root: repo, commit: git(repo, 'rev-parse', 'HEAD'), dirty: false, dirtyFiles: 0 });
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'two');
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'new');
+  const dirty = installSource(repo);
+  assert.equal(dirty.dirty, true);
+  assert.equal(dirty.dirtyFiles, 2);
+  assert.equal(dirty.commit, clean.commit);
+  fs.rmSync(repo, { recursive: true, force: true });
+});
+
+test('a folder without .git is a package source with no commit', () => {
+  const dir = temp();
+  assert.deepEqual(installSource(dir), { kind: 'package', root: dir, commit: null, dirty: false, dirtyFiles: 0 });
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the install receipt records the source and hashes of what was installed', () => {
+  const home = temp();
+  const report = install({ home, skipRuntime: true, clients: 'none' });
+  const receipt = JSON.parse(fs.readFileSync(path.join(home, 'install-receipt.json'), 'utf8'));
+  assert.equal(receipt.source.root, PACKAGE_ROOT);
+  assert.equal(receipt.source.commit, git(PACKAGE_ROOT, 'rev-parse', 'HEAD'));
+  assert.equal(typeof receipt.source.dirty, 'boolean');
+  assert.equal(receipt.appHash, appHashOf(path.join(home, 'app')));
+  assert.equal(receipt.appHash, report.appHash);
+  assert.match(receipt.appHash, /^[0-9a-f]{64}$/);
+  assert.equal(receipt.runtimeHash, null, 'runtime was skipped');
+  // The hash follows the installed files: one byte changed in app/src changes it.
+  const before = hashTree(path.join(home, 'app', 'src'));
+  fs.appendFileSync(path.join(home, 'app', 'src', 'version.mjs'), '// hand edit');
+  assert.notEqual(hashTree(path.join(home, 'app', 'src')), before);
+  assert.notEqual(appHashOf(path.join(home, 'app')), receipt.appHash);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('an unreadable file under app/src gives a null hash instead of throwing', () => {
+  const app = temp();
+  for (const name of ['src', 'bin']) fs.mkdirSync(path.join(app, name));
+  fs.writeFileSync(path.join(app, 'src', 'a.mjs'), 'a');
+  fs.writeFileSync(path.join(app, 'bin', 'b.mjs'), 'b');
+  assert.match(appHashOf(app), /^[0-9a-f]{64}$/);
+  const locked = (file) => { if (file.endsWith('a.mjs')) throw Object.assign(new Error('locked'), { code: 'EBUSY' }); return fs.readFileSync(file); };
+  assert.equal(hashTree(path.join(app, 'src'), locked), null);
+  assert.equal(appHashOf(app, locked), null);
+  fs.rmSync(app, { recursive: true, force: true });
+});
+
+test('the app hash changes when package.json or a runtime file changes', () => {
+  const app = temp();
+  fs.mkdirSync(path.join(app, 'runtime'));
+  fs.writeFileSync(path.join(app, 'package.json'), '{"version":"1"}');
+  fs.writeFileSync(path.join(app, 'runtime', 'AgentBridgePlugin.cs'), 'old');
+  const before = appHashOf(app);
+  fs.writeFileSync(path.join(app, 'package.json'), '{"version":"2"}');
+  assert.notEqual(appHashOf(app), before);
+  fs.writeFileSync(path.join(app, 'package.json'), '{"version":"1"}');
+  assert.equal(appHashOf(app), before);
+  fs.writeFileSync(path.join(app, 'runtime', 'AgentBridgePlugin.cs'), 'new');
+  assert.notEqual(appHashOf(app), before);
+  fs.rmSync(app, { recursive: true, force: true });
+});
+
+test('a folder that cannot be listed gives a null hash, and a missing top-level folder still hashes', () => {
+  const app = temp();
+  fs.mkdirSync(path.join(app, 'src', 'sub'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'src', 'sub', 'a.mjs'), 'a');
+  const denied = (dir, options) => {
+    if (path.basename(dir) === 'sub') throw Object.assign(new Error('denied'), { code: 'EPERM' });
+    return fs.readdirSync(dir, options);
+  };
+  assert.equal(hashTree(path.join(app, 'src'), undefined, denied), null);
+  assert.match(hashTree(path.join(app, 'missing')), /^[0-9a-f]{64}$/);
+  fs.rmSync(app, { recursive: true, force: true });
 });
