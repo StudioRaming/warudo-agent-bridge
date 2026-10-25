@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import childProcess from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { parseLibraryFolders, findWarudo, warudoLayout } from '../src/warudo-locate.mjs';
+import { parseLibraryFolders, findWarudo, warudoLayout, readRegistryStrings } from '../src/warudo-locate.mjs';
+import { bridgeHome } from '../src/paths.mjs';
 import { upsertCodexServer, removeCodexServer, upsertJsonServer, removeJsonServer } from '../src/clients.mjs';
 import { installRuntime, PLAYGROUND_FOLDER, RUNTIME_FILE, runtimeVersionOf } from '../src/install.mjs';
 import { VERSION } from '../src/version.mjs';
@@ -21,6 +24,57 @@ function fakeWarudo(base) {
 test('Steam library folders are parsed, including escaped Windows paths', () => {
   const vdf = '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"D:\\\\SteamLibrary"\n\t\t"apps" { "2079120" "1" }\n\t}\n}';
   assert.deepEqual(parseLibraryFolders(vdf), ['C:\\Program Files (x86)\\Steam', 'D:\\SteamLibrary']);
+});
+
+// Read-only: the long date format is set on every Windows install and holds local script on localized ones
+// (Korean "yyyy'년' M'월' d'일' dddd"), which reg.exe's piped output turned into U+FFFD when read as UTF-8.
+test('registry strings come back as stored, one per requested value', { skip: process.platform !== 'win32' && 'Windows registry' }, () => {
+  const [missing, longDate] = readRegistryStrings([['HKCU\\Software\\StudioRaming\\NoSuchKeyForTests', 'Nope'], ['HKCU\\Control Panel\\International', 'sLongDate']]);
+  assert.equal(missing, '');
+  assert.ok(longDate.length > 0 && !longDate.includes('\uFFFD'), `garbled: ${JSON.stringify(longDate)}`);
+});
+
+// Stubbed, so these hold on any locale: what PowerShell prints is parsed line by line, and reg.exe is the
+// fallback only when PowerShell gives nothing at all.
+function stubRegistry(t, outputs) {
+  const calls = [];
+  t.mock.method(childProcess, 'execFileSync', (command, args) => {
+    calls.push(command);
+    const output = outputs[command];
+    if (output instanceof Error) throw output;
+    return typeof output === 'function' ? output(args) : output;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  return calls;
+}
+const pairs = [['HKCU\\Software\\Valve\\Steam', 'SteamPath'], ['HKLM\\SOFTWARE\\Valve\\Steam', 'InstallPath']];
+
+test('PowerShell registry output is read as UTF-8 text, one line per value, BOM removed', (t) => {
+  const calls = stubRegistry(t, { 'powershell.exe': '\uFEFFD:\\게임\\Steam\r\n\r\n' });
+  assert.deepEqual(readRegistryStrings(pairs), ['D:\\게임\\Steam', '']);
+  assert.deepEqual(calls, ['powershell.exe'], 'one value found: reg.exe is not asked');
+});
+
+test('reg.exe answers when PowerShell is missing or reads nothing', (t) => {
+  const reg = (args) => (args[1] === pairs[1][0] ? `\r\n${pairs[1][0]}\r\n    InstallPath    REG_SZ    C:\\Steam\r\n\r\n` : (() => { throw new Error('absent'); })());
+  const calls = stubRegistry(t, { 'powershell.exe': '\r\n\r\n', reg });
+  assert.deepEqual(readRegistryStrings(pairs), ['', 'C:\\Steam']);
+  assert.deepEqual(calls, ['powershell.exe', 'reg', 'reg']);
+  t.mock.restoreAll();
+  stubRegistry(t, { 'powershell.exe': Object.assign(new Error('spawn powershell.exe ENOENT'), { code: 'ENOENT' }), reg });
+  assert.deepEqual(readRegistryStrings(pairs), ['', 'C:\\Steam']);
+});
+
+test('a blank WARUDO_AGENT_BRIDGE_HOME means the default home, as the runtime reads it', () => {
+  const saved = process.env.WARUDO_AGENT_BRIDGE_HOME;
+  try {
+    process.env.WARUDO_AGENT_BRIDGE_HOME = '  ';
+    assert.equal(bridgeHome(), path.join(os.homedir(), '.warudo-agent-bridge'));
+  } finally {
+    if (saved === undefined) delete process.env.WARUDO_AGENT_BRIDGE_HOME;
+    else process.env.WARUDO_AGENT_BRIDGE_HOME = saved;
+  }
 });
 
 test('WARUDO is found in a secondary Steam library and from any of its folders', () => {

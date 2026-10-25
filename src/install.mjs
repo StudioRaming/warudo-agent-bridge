@@ -252,13 +252,31 @@ function migrateLegacyHome(home, backupRoot) {
   return moved;
 }
 
-function writeLaunchers(home) {
+const printable = (text) => /^[\x20-\x7e]*$/.test(text);
+
+// cmd.exe decodes a .cmd file in the console's OEM code page, not UTF-8, so a non-ASCII path written into one
+// (a Korean or Japanese user name) reaches node as mojibake. Such a path is written through the environment
+// variable it lives under, which cmd expands as Unicode; fallback is used when no variable leaves only ASCII.
+export function cmdPath(file, env = process.env, fallback = null) {
+  const literal = (text) => text.replace(/%/g, '%%');
+  if (printable(file)) return literal(file);
+  const roots = ['LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData']
+    .map((name) => ({ name, value: String(env[name] || '').replace(/[\\/]+$/, '') }))
+    .filter(({ value }) => value && file.toLowerCase().startsWith(`${value.toLowerCase()}\\`) && printable(file.slice(value.length)))
+    .sort((a, b) => b.value.length - a.value.length);
+  if (roots.length) return `%${roots[0].name}%${literal(file.slice(roots[0].value.length))}`;
+  return fallback ?? literal(file);
+}
+
+export function writeLaunchers(home, env = process.env) {
   const bin = path.join(home, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const entry = path.join(appDir(home), 'bin', 'warudo-agent-bridge.mjs');
-  const node = process.execPath;
-  fs.writeFileSync(path.join(bin, 'warudo-agent.cmd'), `@echo off\r\n"${node}" "${entry}" %*\r\n`);
-  fs.writeFileSync(path.join(bin, 'warudo-agent-mcp.cmd'), `@echo off\r\n"${node}" "${entry}" mcp %*\r\n`);
+  // The launchers live in <home>\bin, so the entry can always be reached from their own folder (%~dp0). A Node
+  // path no variable can carry would be misread for certain, so node from PATH is the better bet.
+  const target = `"${cmdPath(process.execPath, env, 'node')}" "${cmdPath(entry, env, `%~dp0${path.relative(bin, entry)}`)}"`;
+  fs.writeFileSync(path.join(bin, 'warudo-agent.cmd'), `@echo off\r\n${target} %*\r\n`);
+  fs.writeFileSync(path.join(bin, 'warudo-agent-mcp.cmd'), `@echo off\r\n${target} mcp %*\r\n`);
 }
 
 function resolveClients(requested, detected) {

@@ -6,7 +6,9 @@ import path from 'node:path';
 export function bridgeHome(explicitHome) {
   if (explicitHome) return path.resolve(explicitHome);
   const configured = process.env.WARUDO_AGENT_BRIDGE_HOME;
-  return path.resolve(configured || path.join(os.homedir(), '.warudo-agent-bridge'));
+  // A blank value means the default, as the runtime's IsNullOrWhiteSpace check reads it; otherwise the two
+  // halves would use different mailboxes.
+  return path.resolve(configured && configured.trim() ? configured : path.join(os.homedir(), '.warudo-agent-bridge'));
 }
 
 export const runtimeDir = (home) => path.join(bridgeHome(home), 'runtime');
