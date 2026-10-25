@@ -34,12 +34,86 @@ export function runtimeVersionOf(dir) {
   return null;
 }
 
-function moveToBackup(target, backupRoot, label) {
+// Not fs.cpSync or fs.rmSync: on Windows they end the process with no message when the path holds CJK letters
+// (Node 22.21 cpSync 0xC0000005, Node 24.11 both 0xC0000409; fine in 24.19), and the home sits in the user's
+// profile, whose name is often Korean or Japanese. The calls below handle such paths on every Node we support.
+const inside = (parent, child) => {
+  const relative = path.relative(parent, child);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+};
+
+// movedFrom: where the tree was before a rename, so links that still name that place map into the copy too.
+function copyTree(from, to, movedFrom = from) {
+  // fs.cpSync refused this too (ERR_FS_CP_EINVAL); copying a folder into itself would never end.
+  if (inside(from, to)) throw new Error(`Cannot copy ${from} into itself (${to}).`);
+  copyEntry(from, to, { from: [from, movedFrom], to });
+}
+
+function copyEntry(from, to, roots) {
+  const stat = fs.lstatSync(from);
+  if (stat.isSymbolicLink()) {
+    copyLink(from, to, roots);
+  } else if (stat.isDirectory()) {
+    fs.mkdirSync(to, { recursive: true });
+    for (const name of fs.readdirSync(from)) copyEntry(path.join(from, name), path.join(to, name), roots);
+  } else {
+    fs.copyFileSync(from, to);
+  }
+}
+
+// A link is copied as a link and never followed, so a broken one copies too. One that points inside the copied
+// tree points to the same place in the copy, so a backup still holds together once the original is removed
+// (fs.cpSync kept it on the original); any other keeps its target. A link to a folder, or a broken one (on Windows
+// most likely a junction), becomes a junction: it needs no admin rights. A file link needs them; without them the
+// file's contents are copied instead, so the backup is not lost.
+function copyLink(from, to, roots) {
+  let target = path.resolve(path.dirname(from), fs.readlinkSync(from));
+  // Where the target is now: a link naming the tree's place before a rename no longer resolves through itself.
+  let current = target;
+  const root = roots.from.find((candidate) => inside(candidate, target));
+  if (root) {
+    current = path.join(roots.from[0], path.relative(root, target));
+    target = path.join(roots.to, path.relative(root, target));
+  }
+  let isFile = false;
+  try { isFile = !fs.statSync(current).isDirectory(); } catch { /* broken link */ }
+  if (!isFile) return fs.symlinkSync(target, to, 'junction');
+  try {
+    fs.symlinkSync(target, to, 'file');
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error;
+    fs.copyFileSync(current, to);
+  }
+}
+
+function removeTree(target) {
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (stat.isDirectory()) {
+    for (const name of fs.readdirSync(target)) removeTree(path.join(target, name));
+    fs.rmdirSync(target);
+    return;
+  }
+  try {
+    fs.unlinkSync(target);
+  } catch (error) {
+    if (stat.isSymbolicLink() && (error.code === 'EPERM' || error.code === 'EISDIR')) fs.rmdirSync(target); // a directory link
+    else if (error.code === 'EPERM') { fs.chmodSync(target, 0o666); fs.unlinkSync(target); } // a read-only file
+    else throw error;
+  }
+}
+
+function moveToBackup(target, backupRoot, label, movedFrom = target) {
   if (!fs.existsSync(target)) return null;
   const destination = path.join(backupRoot, label);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.cpSync(target, destination, { recursive: true });
-  fs.rmSync(target, { recursive: true, force: true });
+  copyTree(target, destination, movedFrom);
+  removeTree(target);
   return destination;
 }
 
@@ -60,7 +134,7 @@ function moveOutOfPlayground(folder, layout, backupRoot, label) {
     // A locked file blocks the rename; fall back to per-file removal (costs extra reloads, still correct).
     return { backup: moveToBackup(folder, backupRoot, label), fallback: error.code };
   }
-  const backup = moveToBackup(parked, backupRoot, label);
+  const backup = moveToBackup(parked, backupRoot, label, folder);
   return { backup };
 }
 
@@ -157,7 +231,7 @@ function installApp(home, backupRoot) {
   fs.mkdirSync(target, { recursive: true });
   for (const entry of APP_ENTRIES) {
     const from = path.join(PACKAGE_ROOT, entry);
-    if (fs.existsSync(from)) fs.cpSync(from, path.join(target, entry), { recursive: true });
+    if (fs.existsSync(from)) copyTree(from, path.join(target, entry));
   }
   return { target, copied: true };
 }
@@ -200,6 +274,9 @@ export function install(options = {}) {
   // Reject invalid client selections before touching installed files or discovering clients.
   resolveClients(options.clients, {});
   const home = bridgeHome(options.home);
+  // An app folder inside a folder it copies from would copy into itself; refuse before any file changes.
+  const source = !samePath(appDir(home), PACKAGE_ROOT) && APP_ENTRIES.map((entry) => path.join(PACKAGE_ROOT, entry)).find((from) => inside(from, appDir(home)));
+  if (source) throw new Error(`The bridge home ${home} is inside ${source}, which install copies from. Choose a home outside it.`);
   const backupRoot = path.join(backupsDir(home), `${timestamp()}-install`);
   fs.mkdirSync(runtimeDir(home), { recursive: true });
   const report = { version: VERSION, home, backups: backupRoot };
@@ -245,7 +322,7 @@ export function uninstall(options = {}) {
   report.clients = resolveClients(options.clients || 'auto', { ...detectClients() }).map((client) => unregisterClient(client, { backupDir: path.join(backupRoot, 'client-configs') }));
   if (options.purge) {
     for (const entry of fs.readdirSync(home)) {
-      if (entry !== 'backups') fs.rmSync(path.join(home, entry), { recursive: true, force: true });
+      if (entry !== 'backups') removeTree(path.join(home, entry));
     }
     report.purged = true;
   }

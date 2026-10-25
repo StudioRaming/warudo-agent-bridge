@@ -15,7 +15,8 @@ for (const [name, operation] of [['install', install], ['uninstall', uninstall]]
       let touched = 0;
       const stop = () => { touched++; throw expected; };
       for (const method of ['existsSync', 'readFileSync', 'readdirSync', 'mkdirSync',
-        'cpSync', 'rmSync', 'renameSync', 'writeFileSync', 'copyFileSync']) {
+        'cpSync', 'rmSync', 'renameSync', 'writeFileSync', 'copyFileSync',
+        'statSync', 'lstatSync', 'unlinkSync', 'rmdirSync', 'chmodSync', 'readlinkSync', 'symlinkSync']) {
         t.mock.method(fs, method, stop);
       }
       for (const method of ['spawnSync', 'execFileSync']) {
@@ -48,7 +49,8 @@ for (const [name, operation] of [['install', install], ['uninstall', uninstall]]
         throw new Error('Unexpected external effect: ' + label);
       };
       for (const method of ['existsSync', 'readFileSync', 'readdirSync', 'mkdirSync',
-        'cpSync', 'rmSync', 'renameSync', 'writeFileSync', 'copyFileSync']) {
+        'cpSync', 'rmSync', 'renameSync', 'writeFileSync', 'copyFileSync',
+        'statSync', 'lstatSync', 'unlinkSync', 'rmdirSync', 'chmodSync', 'readlinkSync', 'symlinkSync']) {
         t.mock.method(fs, method, forbid('fs.' + method));
       }
       for (const method of ['spawnSync', 'execFileSync']) {
