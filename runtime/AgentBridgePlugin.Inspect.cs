@@ -131,6 +131,9 @@ namespace StudioRaming.WarudoAgentBridge
             {
                 if (name == "targetTexture") return () => camera.targetTexture;
                 if (name == "clearFlags") return () => camera.clearFlags;
+                if (name == "actualRenderingPath") return () => camera.actualRenderingPath;
+                if (name == "renderingPath") return () => camera.renderingPath;
+                if (name == "depthTextureMode") return () => camera.depthTextureMode;
             }
             var behaviour = component as Behaviour;
             if (behaviour != null && name == "isActiveAndEnabled") return () => behaviour.isActiveAndEnabled;
