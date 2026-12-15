@@ -24,7 +24,7 @@ namespace StudioRaming.WarudoAgentBridge
     {
         const string Version = "0.2.0";
         const int Protocol = 2;
-        static readonly string[] Features = { "claim", "stopped-marker", "entity-paths", "resources", "character", "pose", "ik", "blueprint", "maintenance", "analysis-render", "plugin-settings", "pointer", "capture-tools", "character-shot", "render-passes", "ui-language", "pointer-guards" };
+        static readonly string[] Features = { "claim", "stopped-marker", "entity-paths", "resources", "character", "pose", "ik", "blueprint", "maintenance", "analysis-render", "plugin-settings", "pointer", "capture-tools", "character-shot", "render-passes", "ui-language", "pointer-guards", "scene-link", "node-add" };
 
         string home, root, session, leaseOwner, activeRequest;
         DateTime leaseUntil;
@@ -43,7 +43,7 @@ namespace StudioRaming.WarudoAgentBridge
             "camera.get", "camera.capture", "screen.capture", "analysis.capture", "character.shot", "render.pass", "render.isolate",
             "hierarchy.list", "object.get", "component.get", "render.globals",
             "character.expressions", "character.blendshapes", "character.pose.get", "character.pose.save", "character.ik.get",
-            "graph.list", "graph.get", "node.fields",
+            "graph.list", "graph.get", "node.fields", "node.types",
             "maintenance.cleanup", "pointer.state", "ui.list", "ui.at", "ui.capture", "screen.diff", "screen.probe", "screen.sequence",
         };
 
@@ -326,7 +326,12 @@ namespace StudioRaming.WarudoAgentBridge
                 case "node.fields":
                 case "node.patch":
                 case "node.flow":
+                case "node.types":
+                case "node.add":
+                case "node.remove":
                     return GraphOperation(op, p);
+                case "scene.press":
+                    return ScenePress(p);
                 case "camera.get":
                 case "camera.capture":
                 case "camera.pose":

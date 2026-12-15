@@ -50,6 +50,60 @@ namespace StudioRaming.WarudoAgentBridge
             };
         }
 
+        object NodeTypes(JObject p)
+        {
+            string query = (string)p["query"] ?? "";
+            int limit = Math.Min((int?)p["limit"] ?? 40, 200);
+            var found = Context.NodeTypeRegistry.GetRegisteredTypes().Values
+                .Where(meta => meta != null && meta.NodeType != null && meta.Type != null)
+                .Where(meta => query.Length == 0 || (meta.NodeType.title ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (meta.Id ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0
+                    || (meta.NodeType.category ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                .OrderBy(meta => meta.NodeType.category).ThenBy(meta => meta.NodeType.title).ToArray();
+            return new
+            {
+                total = found.Length,
+                types = found.Take(limit).Select(meta => new { typeId = meta.Id, title = meta.NodeType.title, category = meta.NodeType.category, typeName = meta.Type.FullName }).ToArray()
+            };
+        }
+
+        // Adds a node the way the editor add-node menu does (Graph.AddNode(typeId)), with no connections; wire it with the existing node tools.
+        object NodeAdd(JObject p)
+        {
+            Graph graph = GraphById(p);
+            string typeId = Required(p, "typeId");
+            var meta = Context.NodeTypeRegistry.GetTypeMeta(typeId);
+            if (meta == null || meta.NodeType == null) throw new ArgumentException("NODE_TYPE_NOT_FOUND: refresh warudo_node_types.");
+            string name = (string)p["name"];
+            if (name != null && (string.IsNullOrWhiteSpace(name) || name.Length > 256)) throw new ArgumentException("name must be 1..256 characters.");
+            int before = graph.GetNodes().Count;
+            Node node = graph.AddNode(typeId);
+            try
+            {
+                if (name != null) node.Name = name;
+                if (p["x"] != null || p["y"] != null) node.GraphPosition = new UnityEngine.Vector2((float?)p["x"] ?? 0f, (float?)p["y"] ?? 0f);
+            }
+            catch
+            {
+                graph.RemoveNode(node.Id);
+                throw;
+            }
+            return new
+            {
+                node = DescribeNode(node), graphId = graph.Id.ToString(), nodeCountBefore = before, nodeCountAfter = graph.GetNodes().Count, persisted = false,
+                restore = new { tool = "warudo_node_remove", input = new { graphId = graph.Id.ToString(), nodeId = node.Id.ToString() } }
+            };
+        }
+
+        object NodeRemove(Node node)
+        {
+            Graph graph = node.Graph;
+            var removed = DescribeNode(node);
+            int before = graph.GetNodes().Count;
+            graph.RemoveNode(node.Id);
+            return new { removed, graphId = graph.Id.ToString(), nodeCountBefore = before, nodeCountAfter = graph.GetNodes().Count, persisted = false };
+        }
+
         object GraphOperation(string op, JObject p)
         {
             if (op == "graph.list")
@@ -84,7 +138,10 @@ namespace StudioRaming.WarudoAgentBridge
                 else graph.Enabled = enabled;
                 return new { graph = DescribeGraph(graph), before, after = graph.Enabled, persisted = false };
             }
+            if (op == "node.types") return NodeTypes(p);
+            if (op == "node.add") return NodeAdd(p);
             Node node = NodeById(p);
+            if (op == "node.remove") return NodeRemove(node);
             if (op == "node.fields") return EntityFields(node, p, DescribeNode(node));
             if (op == "node.patch") return EntityPatch(node, p["fields"] as JObject, DescribeNode(node));
             if (op == "node.flow")
