@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Scene N press and node.add (Tools: 90)
+- `warudo_scene_press`: announces Scene N to the Studio Raming scene-link products from inside WARUDO by writing the four shader globals a number key press writes (`_SrScene`, `_SrSceneSender`, `_SrSceneCount`, `_SrSceneFrame`). Followers (Outfit Switcher, Skybox Switcher) with Scene N link on apply it through their own scene table. No OS input; it does not run a product's key reading. The runtime reports the `scene-link` feature.
+- `warudo_node_types`, `warudo_node_add`, `warudo_node_remove`: list node types, add an unconnected node to a blueprint (`Graph.AddNode(typeId)`, optional name and position) and remove one again. `node_add` is a write (lease) and returns node counts before and after plus a restore input. The runtime reports the `node-add` feature.
+
 ### UI click by path and wheel guards
 - `warudo_ui_click` takes `path` (a case-insensitive part of the element path from `warudo_ui_list`, for example `btn:menu.undo`) to click an icon-only button that has no label text. Same rules as `label`: only usable matches count, `index` settles several, a covered control still stops with `COVERED`; exactly one of `near`, `mark`, `label`, `id`, `path`.
 - `warudo_pointer_wheel` takes `expectObject` (same meaning as on click and drag, checked where the first notch turns) and `expectScroll: true` (stops before any notch with `NOT_SCROLL_AREA` unless the object UGUI would hand the wheel to is a ScrollRect, or a scroll handler on a container that is not a slider, scrollbar, toggle, button or input; the error names what would have received it). Nothing changes when neither is passed. The runtime reports the `pointer-guards` feature; an older runtime answers `RUNTIME_OUTDATED` instead of ignoring a guard.

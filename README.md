@@ -36,7 +36,7 @@ ChatGPT and Claude can normally **only chat in text**. They cannot click buttons
 
 **MCP** (Model Context Protocol) is a **common spec for giving tools to AI**. Think of USB. The spec is the same everywhere, so it plugs into any AI app.
 
-**WARUDO Agent Bridge** is a set of MCP tools for WARUDO. Once installed, the AI gets 86 tools: "move camera", "change expression", "set pose", "take photo" and more.
+**WARUDO Agent Bridge** is a set of MCP tools for WARUDO. Once installed, the AI gets 90 tools: "move camera", "change expression", "set pose", "take photo" and more.
 
 ```
 you (ask in chat)
@@ -142,7 +142,7 @@ Poses work by saying which way to aim body parts. The bridge prevents impossible
 | "Change this node value in the blueprint." | `warudo_blueprint_get` → `warudo_node_patch` |
 | "Click the Apply button in WARUDO's panel while I keep working in another window." | `warudo_ui_list` → `warudo_ui_click` |
 
-All 86 tools are in [docs/TOOLS.md](docs/TOOLS.md).
+All 90 tools are in [docs/TOOLS.md](docs/TOOLS.md).
 
 **Tips for good requests**
 
