@@ -6,6 +6,12 @@ export const RUNTIME_FILE = 'WarudoAgentBridge.cs';
 // WARUDO recompiles the whole Playground once per *.cs file event and does not coalesce
 // events. Shipping the runtime as one file means an update costs exactly one reload.
 // The repository keeps the readable split files; this joins them deterministically.
+//
+// Each file's code starts with `#line <n> "<file>"`. WARUDO compiles Playground scripts from text, so
+// their code carries no source-file name, and Mono dies (null read while it builds a stack trace) when
+// WARUDO logs an exception while such code is on the call stack: for example a source that does not
+// resolve, set through warudo_asset_source. The directive gives every line a name, and the traces in
+// Player.log then point at the repository's files and lines instead of the bundle's.
 export function bundleRuntime(runtimeDir, version) {
   const files = fs.readdirSync(runtimeDir).filter((name) => name.endsWith('.cs')).sort((a, b) => {
     if (a === 'AgentBridgePlugin.cs') return -1;
@@ -24,7 +30,7 @@ export function bundleRuntime(runtimeDir, version) {
       if (match) usings.add(line.trim());
       else if (line.trim() && !line.trim().startsWith('//')) throw new Error(`${name}: only using directives may precede the namespace (found "${line.trim()}")`);
     }
-    bodies.push(`// ---- ${name} ----\n${lines.slice(start).join('\n').trimEnd()}\n`);
+    bodies.push(`// ---- ${name} ----\n#line ${start + 1} "${name}"\n${lines.slice(start).join('\n').trimEnd()}\n`);
   }
   const ordered = [...usings].sort((a, b) => {
     const system = (value) => (/^using System[;.]/.test(value) ? 0 : 1);
