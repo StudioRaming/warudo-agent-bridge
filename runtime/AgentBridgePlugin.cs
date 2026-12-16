@@ -18,11 +18,11 @@ namespace StudioRaming.WarudoAgentBridge
     // requests that the MCP server / CLI drop into <home>/runtime/requests.
     // https://github.com/StudioRaming/warudo-agent-bridge (MIT)
     [PluginType(Id = "b99388a5-0957-4e7e-bcce-949f657fdb56", Name = "WARUDO Agent Bridge",
-        Author = "StudioRaming", Version = "0.2.0",
+        Author = "StudioRaming", Version = "0.3.0",
         Description = "Local MCP/CLI bridge that lets AI agents inspect and control WARUDO.")]
     public sealed partial class AgentBridgePlugin : Plugin
     {
-        const string Version = "0.2.0";
+        const string Version = "0.3.0";
         const int Protocol = 2;
         static readonly string[] Features = { "claim", "stopped-marker", "entity-paths", "resources", "character", "pose", "ik", "blueprint", "maintenance", "analysis-render", "plugin-settings", "pointer", "capture-tools", "character-shot", "render-passes", "ui-language", "pointer-guards", "scene-link", "node-add" };
 

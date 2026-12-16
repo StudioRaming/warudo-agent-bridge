@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-16
 
 ### WARUDO no longer closes when it logs an error during a bridge call
 - WARUDO closed (a null read inside Mono) when it logged an exception while the bridge was on the call stack: for example `warudo_asset_source` with a source WARUDO could not resolve, on an asset with nothing loaded. WARUDO compiles Playground scripts from text, so their code had no source-file name, and Mono reads that name when it builds the stack trace of a logged exception.
