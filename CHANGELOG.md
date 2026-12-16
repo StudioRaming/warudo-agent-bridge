@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### WARUDO no longer closes when it logs an error during a bridge call
+- WARUDO closed (a null read inside Mono) when it logged an exception while the bridge was on the call stack: for example `warudo_asset_source` with a source WARUDO could not resolve, on an asset with nothing loaded. WARUDO compiles Playground scripts from text, so their code had no source-file name, and Mono reads that name when it builds the stack trace of a logged exception.
+- The installer now starts each bundled runtime file with `#line <n> "<file>"`. Stack traces in `Player.log` name the repository's files and lines (for example `AgentBridgePlugin.Assets.cs` and its line) instead of failing.
+- Other Playground scripts are affected the same way; a `#line 1 "MyScript.cs"` line at the top of a script avoids it.
+
 ### Scene N press and node.add (Tools: 90)
 - `warudo_scene_press`: announces Scene N to the Studio Raming scene-link products from inside WARUDO by writing the four shader globals a number key press writes (`_SrScene`, `_SrSceneSender`, `_SrSceneCount`, `_SrSceneFrame`). Followers (Outfit Switcher, Skybox Switcher) with Scene N link on apply it through their own scene table. No OS input; it does not run a product's key reading. The runtime reports the `scene-link` feature.
 - `warudo_node_types`, `warudo_node_add`, `warudo_node_remove`: list node types, add an unconnected node to a blueprint (`Graph.AddNode(typeId)`, optional name and position) and remove one again. `node_add` is a write (lease) and returns node counts before and after plus a restore input. The runtime reports the `node-add` feature.
