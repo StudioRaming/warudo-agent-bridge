@@ -119,7 +119,7 @@ AIに送ったメッセージとその結果です。写真は各リクエスト
 
 | 💬 AIに送ったメッセージ | 🤖 結果 |
 | --- | --- |
-| **「WARUDOと接続できてる？」** | 「接続できてます。ブリッジ 0.2.0がWARUDO内で動いていて、今開いているシーン名も確認しました。」<br><sub>使ったツール: `warudo_status`</sub> |
+| **「WARUDOと接続できてる？」** | 「接続できてます。ブリッジ 0.3.0がWARUDO内で動いていて、今開いているシーン名も確認しました。」<br><sub>使ったツール: `warudo_status`</sub> |
 | **「今のシーンに何があるの？」** | 「カメラ1、環境、ディレクショナルライト、キャラクター1(Shipilka)、FPSカウンター、初心者設定ヘルパーがあります。」<br><sub>使ったツール: `warudo_scene_get`</sub> |
 | **「ブループリントは何があるの？」** | 「『新しいブループリント』が2つ有効になっていますが、どちらもノードがない空のブループリントです。」<br><sub>使ったツール: `warudo_blueprint_list`</sub> |
 | **「色々試すから、今の状態から保存しておいてよ。」** | 「復帰用のスナップショットを作りました。シーンファイルには触れていません。戻したいと言ったら戻します。」<br><sub>使ったツール: `warudo_scene_snapshot` (戻すときは `warudo_scene_restore`)</sub> |
@@ -195,7 +195,7 @@ Install Node.js LTS now with winget? [Y/n]
 終わったらこんな画面が出ます（見つかったAIアプリによって行数が異なります）。
 
 ```
-WARUDO Agent Bridge 0.2.0
+WARUDO Agent Bridge 0.3.0
   home:     C:\Users\YOU\.warudo-agent-bridge
   runtime:  C:\...\Warudo\Warudo_Data\StreamingAssets\Playground\WarudoAgentBridge\WarudoAgentBridge.cs
   claude-code     registered (user scope)

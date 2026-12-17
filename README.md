@@ -119,7 +119,7 @@ Poses work by saying which way to aim body parts. The bridge prevents impossible
 
 | 💬 You ask | 🤖 Result |
 | --- | --- |
-| **"Is the bridge connected?"** | "Yes. Version 0.2.0 is running inside WARUDO, and I checked the open scene name."<br><sub>Tools: `warudo_status`</sub> |
+| **"Is the bridge connected?"** | "Yes. Version 0.3.0 is running inside WARUDO, and I checked the open scene name."<br><sub>Tools: `warudo_status`</sub> |
 | **"What's in the scene?"** | "One camera, an environment, a directional light, one character (Shipilka), an FPS counter, and a beginner setup helper."<br><sub>Tools: `warudo_scene_get`</sub> |
 | **"What blueprints are there?"** | "Two blueprints named 'New Blueprint' are on, and both are empty (no nodes)."<br><sub>Tools: `warudo_blueprint_list`</sub> |
 | **"I'm going to experiment, so save the current state first."** | "Made a recovery snapshot. Did not touch the scene file. Tell me if you want to undo."<br><sub>Tools: `warudo_scene_snapshot` (undo with `warudo_scene_restore`)</sub> |
@@ -196,7 +196,7 @@ Type `Y` and press `Enter`. Windows asks "Do you want to allow this app to make 
 When done, you see (line count varies by which AI apps were found):
 
 ```
-WARUDO Agent Bridge 0.2.0
+WARUDO Agent Bridge 0.3.0
   home:     C:\Users\YOU\.warudo-agent-bridge
   runtime:  C:\...\Warudo\Warudo_Data\StreamingAssets\Playground\WarudoAgentBridge\WarudoAgentBridge.cs
   claude-code     registered (user scope)

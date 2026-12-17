@@ -130,7 +130,7 @@ AI에게 보낸 말과 그 결과입니다. 사진은 각 부탁에 맞는 도�
 
 | 💬 AI에게 보낸 말 | 🤖 결과 |
 | --- | --- |
-| **"WARUDO랑 잘 연결됐어?"** | "연결됐어요. 브릿지 0.2.0이 WARUDO 안에서 돌고 있고, 지금 열린 씬 이름도 확인했어요."<br><sub>쓴 도구: `warudo_status`</sub> |
+| **"WARUDO랑 잘 연결됐어?"** | "연결됐어요. 브릿지 0.3.0이 WARUDO 안에서 돌고 있고, 지금 열린 씬 이름도 확인했어요."<br><sub>쓴 도구: `warudo_status`</sub> |
 | **"지금 씬에 뭐가 있어?"** | "카메라 1, 환경, 디렉셔널 라이트, 캐릭터 1(Shipilka), FPS 카운터, 초보자 설정 도우미가 있어요."<br><sub>쓴 도구: `warudo_scene_get`</sub> |
 | **"블루프린트 뭐 있어?"** | "'새 블루프린트' 두 개가 켜져 있는데 둘 다 노드가 없는 빈 블루프린트예요."<br><sub>쓴 도구: `warudo_blueprint_list`</sub> |
 | **"이것저것 바꿔 볼 거니까 지금 상태부터 저장해 둬."** | "복구용 스냅샷을 만들었어요. 씬 파일은 건드리지 않았어요. 되돌리고 싶으면 말해 주세요."<br><sub>쓴 도구: `warudo_scene_snapshot` (되돌릴 때 `warudo_scene_restore`)</sub> |
@@ -210,7 +210,7 @@ PowerShell 창을 닫고 새로 열어서 2단계를 한 번 더 하면 됩니�
 끝나면 이런 화면이 나옵니다(찾은 AI 앱에 따라 줄 수가 다릅니다).
 
 ```
-WARUDO Agent Bridge 0.2.0
+WARUDO Agent Bridge 0.3.0
   home:     C:\Users\YOU\.warudo-agent-bridge
   runtime:  C:\...\Warudo\Warudo_Data\StreamingAssets\Playground\WarudoAgentBridge\WarudoAgentBridge.cs
   claude-code     registered (user scope)
