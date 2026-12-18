@@ -471,13 +471,21 @@ export function install(options = {}) {
   return report;
 }
 
-// A folder --purge may empty: one the bridge itself created (install receipt, installed app or a runtime that ran).
+// A folder --purge may empty: one the bridge itself created. A file that only has a marker's name proves nothing
+// (another program can keep a runtime/state.json), so each marker must hold what the bridge writes into it and
+// name this very home: the install receipt (home, version), the plugin's state.json (protocol, features, home) or
+// an installed app/package.json of this package.
 function looksLikeBridgeHome(home) {
   const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const namesThisHome = (value) => typeof value === 'string' && value !== '' && samePath(value, home);
   const packageName = (readJson(path.join(PACKAGE_ROOT, 'package.json')) || {}).name;
   const app = readJson(path.join(appDir(home), 'package.json'));
-  return fs.existsSync(path.join(home, 'install-receipt.json')) || fs.existsSync(path.join(runtimeDir(home), 'state.json')) ||
-    Boolean(app && packageName && app.name === packageName);
+  const receipt = readJson(path.join(home, 'install-receipt.json'));
+  const state = readJson(path.join(runtimeDir(home), 'state.json'));
+  return (isObject(receipt) && typeof receipt.version === 'string' && namesThisHome(receipt.home)) ||
+    (isObject(state) && Number.isInteger(state.protocol) && Array.isArray(state.features) && namesThisHome(state.home)) ||
+    Boolean(isObject(app) && packageName && app.name === packageName);
 }
 
 export function uninstall(options = {}) {
@@ -487,7 +495,7 @@ export function uninstall(options = {}) {
   // --purge deletes what is in the home, so a folder that is not a bridge home (a wrong --home or environment
   // variable) is refused before the runtime or any client entry is removed.
   if (options.purge && fs.existsSync(home) && fs.readdirSync(home).some((entry) => entry !== 'backups') && !looksLikeBridgeHome(home)) {
-    throw new Error(`PURGE_REFUSED: ${home} does not look like a WARUDO Agent Bridge home (no install-receipt.json, app/package.json or runtime/state.json); nothing was removed.`);
+    throw new Error(`PURGE_REFUSED: ${home} does not look like a WARUDO Agent Bridge home (no install-receipt.json, app/package.json or runtime/state.json that names this folder); nothing was removed.`);
   }
   const backupRoot = path.join(backupsDir(home), `${timestamp()}-uninstall`);
   const report = { home, backups: backupRoot };
