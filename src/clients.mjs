@@ -95,6 +95,18 @@ const uniqueKeyLines = (entries) => {
   return entries.filter((entry) => !seen.has(entry.path) && seen.add(entry.path)).flatMap((entry) => entry.lines);
 };
 
+const HEADER_LINE = new RegExp(String.raw`^\s*\[\s*(${KEY_PART}(?:\s*\.\s*${KEY_PART})*)\s*\]\s*(?:#.*)?$`);
+const UNMERGEABLE_CODEX_MESSAGE = `config.toml has tables for ${SERVER_NAME} that the installer cannot merge safely (the same table or key spelled two ways in the current and the 0.1 entry). Merge them into one [mcp_servers.${SERVER_NAME}] table by hand, then run the command again. Nothing was written.`;
+// The identity of a sub-table header, whichever way it is quoted: [mcp_servers."a-b".env], [mcp_servers.'a-b'.env]
+// and [mcp_servers.a-b.env] are one table, and so are the current and the 0.1 (underscore) server name.
+// Null for a header the key pattern cannot read.
+const tableId = (line) => {
+  const match = line.match(HEADER_LINE);
+  if (!match) return null;
+  const parts = match[1].match(new RegExp(KEY_PART, 'g')).map((part) => part.replace(/^(["'])(.*)\1$/, '$2'));
+  return JSON.stringify(parts.map((part, index) => (index === 1 && SERVER_NAMES.includes(part) ? SERVER_NAME : part)));
+};
+
 const INLINE_CODEX_MESSAGE = `config.toml defines ${SERVER_NAME} as an inline table or dotted key, which the installer cannot edit safely. Convert it to a [mcp_servers.${SERVER_NAME}] table or remove it, then run the command again. Nothing was written.`;
 
 // True when the bridge is spelled as an inline table or a dotted key (mcp_servers = { name = {...} },
@@ -154,11 +166,14 @@ export function removeCodexServer(text) {
         if (isSubTableHeader(line)) {
           // The same sub-table in the current and the 0.1 table is collected once, its keys merged.
           const header = line.replace(/warudo_agent_bridge/, SERVER_NAME);
-          let table = preserved.tables.find((entry) => entry.header.trim() === header.trim());
-          if (!table) preserved.tables.push(table = { header, keys: [] });
-          target = { entries: table.keys, managed: null };
+          const id = tableId(line);
+          if (id === null) throw new Error(UNMERGEABLE_CODEX_MESSAGE);
+          let table = preserved.tables.find((entry) => entry.id === id);
+          if (!table) preserved.tables.push(table = { header, id, keys: [], owners: new Set() });
+          table.owners.add(owner);
+          target = { entries: table.keys, managed: null, owner };
         } else {
-          target = { entries: preserved.keys, managed: MANAGED_CODEX_KEYS };
+          target = { entries: preserved.keys, managed: MANAGED_CODEX_KEYS, owner };
         }
       }
     } else if (skipping) {
@@ -169,7 +184,7 @@ export function removeCodexServer(text) {
         const key = inString ? null : codexKey(line);
         if (key !== null) {
           keepKey = !(target.managed && target.managed.has(key[0]));
-          if (keepKey) target.entries.push({ path: JSON.stringify(key), lines: [...pending, line] });
+          if (keepKey) target.entries.push({ path: JSON.stringify(key), lines: [...pending, line], owner: target.owner });
         } else if (keepKey) {
           target.entries[target.entries.length - 1].lines.push(...pending, line);
         } else if (!target.managed) {
@@ -192,6 +207,14 @@ export function upsertCodexServer(text, { command, args, cwd }) {
     throw new Error(INLINE_CODEX_MESSAGE);
   }
   const { text: base, removed, preserved } = removeCodexServer(text);
+  // A key kept from one table (env = { ... } or env.TOKEN = ...) and a sub-table kept from the other
+  // (the same [..env]) would define env twice, which Codex rejects. The user merges those by hand. A file
+  // that already clashes inside one table is not made worse and not refused here.
+  for (const table of preserved.tables) {
+    const sub = JSON.parse(table.id)[2];
+    const clash = preserved.keys.some((entry) => typeof entry.path === 'string' && JSON.parse(entry.path)[0] === sub && !table.owners.has(entry.owner));
+    if (clash) throw new Error(UNMERGEABLE_CODEX_MESSAGE);
+  }
   const eol = base.includes('\r\n') ? '\r\n' : '\n';
   const block = [
     `[mcp_servers.${SERVER_NAME}]`,

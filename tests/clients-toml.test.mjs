@@ -113,3 +113,44 @@ test('a re-install with both the current and the 0.1 bridge table defines each k
   assert.equal(updated.includes('warudo_agent_bridge'), false);
   assert.equal(upsertCodexServer(updated, entry).text, updated, 'a second run changes nothing');
 });
+
+// The same table can be spelled with quotes in the current entry and without in the 0.1 entry. Both are one
+// TOML table, so the merged file must hold it once, or Codex rejects the whole config.toml.
+test('a quoted and a bare spelling of the same bridge sub-table are merged into one table', () => {
+  const entry = { command: 'node', args: ['bridge.mjs'] };
+  const before = [
+    '[mcp_servers."warudo-agent-bridge"]', 'command = "new"', '',
+    '[mcp_servers."warudo-agent-bridge".env]', 'KEEP_A = "1"', '',
+    '[mcp_servers.warudo_agent_bridge]', 'command = "old"', '',
+    '[mcp_servers.warudo_agent_bridge.env]', 'KEEP_B = "2"', '',
+  ].join('\n');
+  const updated = upsertCodexServer(before, entry).text;
+  assert.equal(updated.match(/^\[mcp_servers\.[^\]]*\.env\]$/gm).length, 1, updated);
+  assert.match(updated, /^KEEP_A = "1"$/m);
+  assert.match(updated, /^KEEP_B = "2"$/m);
+  assert.equal(upsertCodexServer(updated, entry).text, updated, 'a second run changes nothing');
+});
+
+test('an env key in one bridge table and an env sub-table in the other leave the file unchanged and report it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wab-codex-'));
+  const saved = process.env.CODEX_HOME;
+  process.env.CODEX_HOME = dir;
+  try {
+    const text = [
+      '[mcp_servers.warudo-agent-bridge]', 'command = "new"', 'env = { KEEP_A = "1" }', '',
+      '[mcp_servers.warudo_agent_bridge]', 'command = "old"', '',
+      '[mcp_servers.warudo_agent_bridge.env]', 'KEEP_B = "2"', '',
+    ].join('\n');
+    const file = path.join(dir, 'config.toml');
+    fs.writeFileSync(file, text);
+    const entry = { command: 'node', args: ['bridge.mjs'] };
+    assert.throws(() => upsertCodexServer(text, entry), /cannot merge safely/);
+    const result = registerClient('codex', entry, { backupDir: path.join(dir, 'bk') });
+    assert.equal(result.status, 'failed');
+    assert.match(result.detail, /cannot merge safely/);
+    assert.equal(fs.readFileSync(file, 'utf8'), text);
+  } finally {
+    if (saved === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = saved;
+    removeTemp(dir);
+  }
+});
