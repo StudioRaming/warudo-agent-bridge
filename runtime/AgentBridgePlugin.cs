@@ -461,13 +461,19 @@ namespace StudioRaming.WarudoAgentBridge
         // (\\\" is a quote in the value, \\\\ a backslash), so the value ends only at a \" that no \\ pair precedes.
         static readonly Regex SecretValue = new Regex(@"(?i)(token|password|passwd|secret|credential|api[_-]?key)(\\?[""']?\s*[:=]\s*)(\\""(?:\\\\(?:\\[\\""]|[^\\""])|\\[^\\""]|[^\\""])*\\""|""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\S+)", RegexOptions.Compiled);
         // Authorization and cookie values hold several words or pairs (Bearer x, a=1; b=2), so the rest of the line goes.
-        static readonly Regex HeaderValue = new Regex(@"(?i)(?<![a-z0-9])(authorization|cookie)([""']?\s*[:=]\s*)[^\r\n]*", RegexOptions.Compiled);
+        // Inside logged JSON the key closes with \" and the value is the \"...\" after it (same escapes as SecretValue).
+        static readonly Regex HeaderValue = new Regex(@"(?i)(?<![a-z0-9])(authorization|cookie)(\\?[""']?\s*[:=]\s*)(\\""(?:\\\\(?:\\[\\""]|[^\\""])|\\[^\\""]|[^\\""])*\\""|[^\r\n]*)", RegexOptions.Compiled);
         static readonly Regex BearerValue = new Regex(@"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+", RegexOptions.Compiled);
 
         static string Redact(string message)
         {
+            // ReceiveLog keeps at most 4096 characters, so only the first 8192 are scanned: a plugin that logs a megabyte
+            // costs the same as one that logs a line. Every character that survives was scanned.
+            const int scanLimit = 8192;
+            message = message ?? "";
+            if (message.Length > scanLimit) message = message.Substring(0, scanLimit);
             // Bearer first: replacing "Authorization: Bearer" by key alone would hide the word Bearer and keep the token.
-            string text = BearerValue.Replace(message ?? "", "Bearer REDACTED");
+            string text = BearerValue.Replace(message, "Bearer REDACTED");
             text = HeaderValue.Replace(text, "$1$2REDACTED");
             return SecretValue.Replace(text, "$1$2REDACTED");
         }

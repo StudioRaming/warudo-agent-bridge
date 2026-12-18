@@ -51,6 +51,11 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
     ['{"body":"{\\"password\\":\\"HUNTER14\\\\\\"PART15\\"}"}', ['HUNTER14', 'PART15']],
     // A password ending in a backslash: \\\\ then the closing \", so the next field stays.
     ['{"body":"{\\"password\\":\\"PASS16\\\\\\\\\\",\\"name\\":\\"Miku\\"}"}', ['PASS16']],
+    // Cookie and Authorization inside logged JSON: the key closes with \" like the secret keys above, so the header
+    // rule did not match and Basic credentials and cookies reached runtime.logs.
+    ['{"body":"{\\"Cookie\\":\\"sid=FAKE17; auth=FAKE18\\",\\"name\\":\\"Miku\\"}"}', ['FAKE17', 'FAKE18']],
+    ['{"body":"{\\"Authorization\\":\\"Basic FAKE19\\",\\"name\\":\\"Miku\\"}"}', ['FAKE19']],
+    ['{"headers":{"Cookie":"sid=FAKE20"}}', ['FAKE20']],
     ['{"secret": "SECRET11\\\\", "name": "Miku"}', ['SECRET11']],
   ];
   const plain = ['Loaded character Miku in 2.3 s', 'tokenizer ready'];
@@ -61,6 +66,20 @@ test('runtime logs redact secrets in header, query and JSON forms, and leave oth
   });
   assert.deepEqual(out.slice(cases.length), plain, 'text without a secret is unchanged');
   assert.ok(out[cases.length - 1].endsWith(', "name": "Miku"}'), `an escaped backslash ends the value at its quote: ${out[cases.length - 1]}`);
+  for (const marker of ['FAKE17', 'FAKE19']) {
+    const header = cases.findIndex(([message]) => message.includes(marker));
+    assert.ok(out[header].endsWith(',\\"name\\":\\"Miku\\"}"}'), `an escaped header value ends at its quote: ${out[header]}`);
+  }
   const nested = cases.findIndex(([message]) => message.includes('PASS16'));
   assert.ok(out[nested].endsWith(',\\"name\\":\\"Miku\\"}"}'), `an escaped backslash ends a nested value at its quote: ${out[nested]}`);
+});
+
+// Redact runs on every log line a plugin writes, so it must stay linear and look at a bounded part of a long one.
+test('runtime log redaction is bounded for a very long line', { skip: process.platform !== 'win32' && 'needs Windows PowerShell to compile the C# source' }, () => {
+  const hostile = ['Cookie: ' + 'a=1; '.repeat(40000), '{"x":"' + '\\\\\\"'.repeat(30000) + 'password FAKE21', 'authorization' + '\\"'.repeat(40000) + ':FAKE22'];
+  const started = Date.now();
+  const out = redact(hostile);
+  assert.ok(Date.now() - started < 30000, 'redaction of long lines took too long');
+  for (const line of out) assert.ok(line.length <= 20000, 'redaction scans a bounded part of the line: ' + line.length);
+  assert.ok(!out.join('').includes('FAKE2'));
 });
