@@ -1,5 +1,7 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { bridgeHome, appDir, backupsDir, configPath, runtimeDir, timestamp } from './paths.mjs';
 import { findWarudo } from './warudo-locate.mjs';
@@ -7,6 +9,7 @@ import { CLIENT_IDS, detectClients, registerClient, unregisterClient, registrati
 import { readHeartbeat } from './transport.mjs';
 import { bundleRuntime, RUNTIME_FILE } from './runtime-bundle.mjs';
 import { VERSION } from './version.mjs';
+import { TOOLS } from './tools.mjs';
 
 export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const PLAYGROUND_FOLDER = 'WarudoAgentBridge';
@@ -34,34 +37,210 @@ export function runtimeVersionOf(dir) {
   return null;
 }
 
-function moveToBackup(target, backupRoot, label) {
+// Where this install came from. A PC without git (or an npm install without .git) still installs.
+export function installSource(root = PACKAGE_ROOT) {
+  if (!fs.existsSync(path.join(root, '.git'))) return { kind: 'package', root, commit: null, dirty: false, dirtyFiles: 0 };
+  const git = (args) => execFileSync('git', ['--no-optional-locks', '-C', root, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+  try {
+    const commit = git(['rev-parse', 'HEAD']).trim() || null;
+    const dirtyFiles = git(['status', '--porcelain']).split('\n').filter((line) => line.trim()).length;
+    return { kind: 'git', root, commit, dirty: dirtyFiles > 0, dirtyFiles };
+  } catch {
+    return { kind: 'git', root, commit: null, dirty: null, dirtyFiles: null };
+  }
+}
+
+// One sha256 over the sorted relative paths and contents of a folder.
+// Returns null when a folder or file cannot be read (for example EPERM or locked by antivirus), so install never
+// half-finishes and doctor never compares a partial tree. A missing top-level folder hashes as empty.
+export function hashTree(dir, read = fs.readFileSync, readdir = fs.readdirSync) {
+  const hash = crypto.createHash('sha256');
+  const files = [];
+  let unreadable = false;
+  const walk = (current, prefix) => {
+    let entries = [];
+    try {
+      entries = readdir(current, { withFileTypes: true });
+    } catch (error) {
+      if (current === dir && error.code === 'ENOENT') return;
+      unreadable = true;
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isDirectory()) walk(path.join(current, entry.name), `${prefix}${entry.name}/`);
+      else if (entry.isFile()) files.push({ rel: `${prefix}${entry.name}`, full: path.join(current, entry.name) });
+    }
+  };
+  walk(dir, '');
+  if (unreadable) return null;
+  files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+  for (const file of files) {
+    let content;
+    try { content = read(file.full); } catch { return null; }
+    hash.update(`${file.rel}\0`).update(content).update('\0');
+  }
+  return hash.digest('hex');
+}
+
+// One hash over the installed app: each APP_ENTRIES item that exists in the app folder, in APP_ENTRIES order.
+// installApp copies only APP_ENTRIES and doctor hashes the same installed folder, so a missing entry is skipped on
+// both sides. A folder entry is hashed with hashTree, a file entry by its bytes.
+// Returns null when any existing entry cannot be read.
+export function appHashOf(app, read = fs.readFileSync) {
+  const parts = [];
+  for (const name of APP_ENTRIES) {
+    const full = path.join(app, name);
+    if (!fs.existsSync(full)) continue;
+    let hash;
+    try {
+      hash = fs.statSync(full).isDirectory()
+        ? hashTree(full, read)
+        : crypto.createHash('sha256').update(read(full)).digest('hex');
+    } catch {
+      return null;
+    }
+    if (hash === null) return null;
+    parts.push(`${name}:${hash}`);
+  }
+  return crypto.createHash('sha256').update(parts.join('\n')).digest('hex');
+}
+
+const fileHash = (file) => {
+  try { return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'); } catch { return null; }
+};
+
+// Not fs.cpSync or fs.rmSync: on Windows they end the process with no message when the path holds CJK letters
+// (Node 22.21 cpSync 0xC0000005, Node 24.11 both 0xC0000409; fine in 24.19), and the home sits in the user's
+// profile, whose name is often Korean or Japanese. The calls below handle such paths on every Node we support.
+const inside = (parent, child) => {
+  const relative = path.relative(parent, child);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+};
+
+const exists = (file) => {
+  try { fs.lstatSync(file); return true; } catch { return false; }
+};
+
+// movedFrom: where the tree was before a rename, so links that still name that place map into the copy too.
+function copyTree(from, to, movedFrom = from, { overwrite = true } = {}) {
+  // fs.cpSync refused this too (ERR_FS_CP_EINVAL); copying a folder into itself would never end.
+  if (inside(from, to)) throw new Error(`Cannot copy ${from} into itself (${to}).`);
+  copyEntry(from, to, { from: [from, movedFrom], to, overwrite });
+}
+
+function copyEntry(from, to, roots) {
+  const stat = fs.lstatSync(from);
+  // Without overwrite, a file or link already there stays and only what is missing is copied.
+  if (!roots.overwrite && !stat.isDirectory() && exists(to)) return;
+  if (stat.isSymbolicLink()) {
+    copyLink(from, to, roots);
+  } else if (stat.isDirectory()) {
+    fs.mkdirSync(to, { recursive: true });
+    for (const name of fs.readdirSync(from)) copyEntry(path.join(from, name), path.join(to, name), roots);
+  } else {
+    fs.copyFileSync(from, to);
+  }
+}
+
+// A link is copied as a link and never followed, so a broken one copies too. One that points inside the copied
+// tree points to the same place in the copy, so a backup still holds together once the original is removed
+// (fs.cpSync kept it on the original); any other keeps its target. A link to a folder, or a broken one (on Windows
+// most likely a junction), becomes a junction: it needs no admin rights. A file link needs them; without them the
+// file's contents are copied instead, so the backup is not lost.
+function copyLink(from, to, roots) {
+  let target = path.resolve(path.dirname(from), fs.readlinkSync(from));
+  // Where the target is now: a link naming the tree's place before a rename no longer resolves through itself.
+  let current = target;
+  const root = roots.from.find((candidate) => inside(candidate, target));
+  if (root) {
+    current = path.join(roots.from[0], path.relative(root, target));
+    target = path.join(roots.to, path.relative(root, target));
+  }
+  let isFile = false;
+  try { isFile = !fs.statSync(current).isDirectory(); } catch { /* broken link */ }
+  if (!isFile) return fs.symlinkSync(target, to, 'junction');
+  try {
+    fs.symlinkSync(target, to, 'file');
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error;
+    fs.copyFileSync(current, to);
+  }
+}
+
+function removeTree(target) {
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (stat.isDirectory()) {
+    for (const name of fs.readdirSync(target)) removeTree(path.join(target, name));
+    fs.rmdirSync(target);
+    return;
+  }
+  try {
+    fs.unlinkSync(target);
+  } catch (error) {
+    if (stat.isSymbolicLink() && (error.code === 'EPERM' || error.code === 'EISDIR')) fs.rmdirSync(target); // a directory link
+    else if (error.code === 'EPERM') { fs.chmodSync(target, 0o666); fs.unlinkSync(target); } // a read-only file
+    else throw error;
+  }
+}
+
+function copyToBackup(target, backupRoot, label, movedFrom = target) {
   if (!fs.existsSync(target)) return null;
   const destination = path.join(backupRoot, label);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.cpSync(target, destination, { recursive: true });
-  fs.rmSync(target, { recursive: true, force: true });
+  copyTree(target, destination, movedFrom);
+  return destination;
+}
+
+function moveToBackup(target, backupRoot, label, movedFrom = target) {
+  const destination = copyToBackup(target, backupRoot, label, movedFrom);
+  if (destination) removeTree(target);
   return destination;
 }
 
 // WARUDO watches Playground for *.cs events and recompiles everything once per event.
 // A folder rename is not a *.cs event, so folders leave Playground by one rename to a
 // staging area on the same volume (outside Playground) and are backed up from there.
+const stagingPath = (layout) => path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+
 function stagingDir(layout) {
-  const dir = path.join(path.dirname(layout.streamingAssets), '.warudo-agent-bridge-staging');
+  const dir = stagingPath(layout);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
 }
 
+// The staging folder sits in WARUDO's own install folder, so it goes once it is empty again (every use moves
+// its entry on). One that still holds something, such as a parked folder whose backup failed, stays.
+function releaseStaging(layout) {
+  try { fs.rmdirSync(stagingPath(layout)); } catch { /* absent, not empty, or in use: leave it */ }
+}
+
 function moveOutOfPlayground(folder, layout, backupRoot, label) {
   const parked = path.join(stagingDir(layout), `${path.basename(folder)}-${process.pid}-${Date.now()}`);
+  const entry = { folder, backup: null };
   try {
     fs.renameSync(folder, parked);
+    entry.parked = parked;
   } catch (error) {
     // A locked file blocks the rename; fall back to per-file removal (costs extra reloads, still correct).
-    return { backup: moveToBackup(folder, backupRoot, label), fallback: error.code };
+    entry.fallback = error.code;
   }
-  const backup = moveToBackup(parked, backupRoot, label);
-  return { backup };
+  const source = entry.parked || folder;
+  try {
+    entry.backup = copyToBackup(source, backupRoot, label, folder);
+    if (entry.backup) removeTree(source);
+  } catch (error) {
+    // The same lock can stop the copy or the removal halfway, after the folder left Playground or lost some of
+    // its files. Hand the entry to the caller so it can put the folder back.
+    error.movedEntry = entry;
+    throw error;
+  }
+  return entry;
 }
 
 // Installs the runtime as one bundled file. Unchanged: no file event, no reload.
@@ -98,13 +277,42 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
 
   const moved = [];
   if (!unchanged) {
-    for (const folder of legacy) moved.push(moveOutOfPlayground(folder, layout, backupRoot, path.join('playground', path.basename(folder))));
-    if (current) moved.push(moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)));
-    fs.mkdirSync(target, { recursive: true });
     const staged = path.join(stagingDir(layout), `${RUNTIME_FILE}.${process.pid}.tmp`);
-    fs.writeFileSync(staged, bundle, 'utf8');
-    fs.renameSync(staged, targetFile);
+    try {
+      for (const folder of legacy) moved.push(moveOutOfPlayground(folder, layout, backupRoot, path.join('playground', path.basename(folder))));
+      if (current) moved.push(moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)));
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(staged, bundle, 'utf8');
+      fs.renameSync(staged, targetFile);
+    } catch (error) {
+      // The old runtime has already left Playground. A failure here (an antivirus holding the new file, a full
+      // disk) used to leave Playground with an empty folder and WARUDO with no bridge at all, so put it back.
+      if (error.movedEntry) moved.push(error.movedEntry);
+      removeTree(staged);
+      // The new file is renamed in last, so a target file here is the old runtime, not yet moved: a 0.1 folder
+      // failed before it. Keep it, and put back whatever already left.
+      if (!fs.existsSync(targetFile)) {
+        try { fs.rmdirSync(target); } catch { /* not empty or already gone */ }
+      }
+      let restored = false;
+      let complete = true;
+      for (const { folder, backup, parked } of moved) {
+        try {
+          // overwrite: false fills in what a half-finished removal deleted and leaves the files that stayed.
+          if (backup) copyTree(backup, folder, backup, { overwrite: false });
+          else if (parked && fs.existsSync(parked) && !fs.existsSync(folder)) fs.renameSync(parked, folder);
+          else continue;
+          restored = true;
+        } catch {
+          complete = false;
+        }
+      }
+      if (restored && complete) error.message += ' The previous runtime was put back; run install again.';
+      else if (!complete) error.message += ` Some of the previous runtime could not be put back; copy it from ${backupRoot} or run install again.`;
+      throw error;
+    }
   }
+  releaseStaging(layout);
   const strays = findStrayCopies(layout.playground, target);
   return { target: targetFile, changed: !unchanged, previousVersion, version: runtimeVersionOf(target), backups: moved.map((m) => m.backup).filter(Boolean), fallbacks: moved.filter((m) => m.fallback).length, strays };
 }
@@ -113,8 +321,9 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
 // loaded until WARUDO restarts, instead of forcing a recompile of everyone's Playground scripts.
 export function removeRuntime(layout, backupRoot) {
   const target = path.join(layout.playground, PLAYGROUND_FOLDER);
-  if (!fs.existsSync(target)) return null;
-  return moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)).backup;
+  const backup = fs.existsSync(target) ? moveOutOfPlayground(target, layout, backupRoot, path.join('playground', PLAYGROUND_FOLDER)).backup : null;
+  releaseStaging(layout);
+  return backup;
 }
 
 // Another AgentBridgePlugin outside our folder breaks compilation. Report it; never delete user files we do not own.
@@ -157,7 +366,7 @@ function installApp(home, backupRoot) {
   fs.mkdirSync(target, { recursive: true });
   for (const entry of APP_ENTRIES) {
     const from = path.join(PACKAGE_ROOT, entry);
-    if (fs.existsSync(from)) fs.cpSync(from, path.join(target, entry), { recursive: true });
+    if (fs.existsSync(from)) copyTree(from, path.join(target, entry));
   }
   return { target, copied: true };
 }
@@ -178,13 +387,31 @@ function migrateLegacyHome(home, backupRoot) {
   return moved;
 }
 
-function writeLaunchers(home) {
+const printable = (text) => /^[\x20-\x7e]*$/.test(text);
+
+// cmd.exe decodes a .cmd file in the console's OEM code page, not UTF-8, so a non-ASCII path written into one
+// (a Korean or Japanese user name) reaches node as mojibake. Such a path is written through the environment
+// variable it lives under, which cmd expands as Unicode; fallback is used when no variable leaves only ASCII.
+export function cmdPath(file, env = process.env, fallback = null) {
+  const literal = (text) => text.replace(/%/g, '%%');
+  if (printable(file)) return literal(file);
+  const roots = ['LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData']
+    .map((name) => ({ name, value: String(env[name] || '').replace(/[\\/]+$/, '') }))
+    .filter(({ value }) => value && file.toLowerCase().startsWith(`${value.toLowerCase()}\\`) && printable(file.slice(value.length)))
+    .sort((a, b) => b.value.length - a.value.length);
+  if (roots.length) return `%${roots[0].name}%${literal(file.slice(roots[0].value.length))}`;
+  return fallback ?? literal(file);
+}
+
+export function writeLaunchers(home, env = process.env) {
   const bin = path.join(home, 'bin');
   fs.mkdirSync(bin, { recursive: true });
   const entry = path.join(appDir(home), 'bin', 'warudo-agent-bridge.mjs');
-  const node = process.execPath;
-  fs.writeFileSync(path.join(bin, 'warudo-agent.cmd'), `@echo off\r\n"${node}" "${entry}" %*\r\n`);
-  fs.writeFileSync(path.join(bin, 'warudo-agent-mcp.cmd'), `@echo off\r\n"${node}" "${entry}" mcp %*\r\n`);
+  // The launchers live in <home>\bin, so the entry can always be reached from their own folder (%~dp0). A Node
+  // path no variable can carry would be misread for certain, so node from PATH is the better bet.
+  const target = `"${cmdPath(process.execPath, env, 'node')}" "${cmdPath(entry, env, `%~dp0${path.relative(bin, entry)}`)}"`;
+  fs.writeFileSync(path.join(bin, 'warudo-agent.cmd'), `@echo off\r\n${target} %*\r\n`);
+  fs.writeFileSync(path.join(bin, 'warudo-agent-mcp.cmd'), `@echo off\r\n${target} mcp %*\r\n`);
 }
 
 function resolveClients(requested, detected) {
@@ -200,12 +427,17 @@ export function install(options = {}) {
   // Reject invalid client selections before touching installed files or discovering clients.
   resolveClients(options.clients, {});
   const home = bridgeHome(options.home);
+  // An app folder inside a folder it copies from would copy into itself; refuse before any file changes.
+  const source = !samePath(appDir(home), PACKAGE_ROOT) && APP_ENTRIES.map((entry) => path.join(PACKAGE_ROOT, entry)).find((from) => inside(from, appDir(home)));
+  if (source) throw new Error(`The bridge home ${home} is inside ${source}, which install copies from. Choose a home outside it.`);
   const backupRoot = path.join(backupsDir(home), `${timestamp()}-install`);
   fs.mkdirSync(runtimeDir(home), { recursive: true });
   const report = { version: VERSION, home, backups: backupRoot };
 
   report.legacyMigrated = migrateLegacyHome(home, backupRoot);
+  report.source = installSource();
   report.app = installApp(home, backupRoot);
+  report.appHash = appHashOf(report.app.target);
   writeLaunchers(home);
   if (!fs.existsSync(configPath(home))) {
     fs.copyFileSync(path.join(PACKAGE_ROOT, 'config.example.json'), configPath(home));
@@ -225,6 +457,8 @@ export function install(options = {}) {
   } else {
     report.runtime = { status: 'skipped' };
   }
+  // Only a runtime file this install actually wrote or verified gets a hash.
+  report.runtimeHash = report.runtime.status === 'installed' || report.runtime.status === 'unchanged' ? fileHash(report.runtime.target) : null;
 
   const entry = mcpEntry(home);
   const detected = detectClients();
@@ -234,22 +468,102 @@ export function install(options = {}) {
   return report;
 }
 
+// A folder --purge may empty: one the bridge itself created (install receipt, installed app or a runtime that ran).
+function looksLikeBridgeHome(home) {
+  const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  const packageName = (readJson(path.join(PACKAGE_ROOT, 'package.json')) || {}).name;
+  const app = readJson(path.join(appDir(home), 'package.json'));
+  return fs.existsSync(path.join(home, 'install-receipt.json')) || fs.existsSync(path.join(runtimeDir(home), 'state.json')) ||
+    Boolean(app && packageName && app.name === packageName);
+}
+
 export function uninstall(options = {}) {
   // Reject invalid client selections before touching installed files or discovering clients.
   resolveClients(options.clients, {});
   const home = bridgeHome(options.home);
+  // --purge deletes what is in the home, so a folder that is not a bridge home (a wrong --home or environment
+  // variable) is refused before the runtime or any client entry is removed.
+  if (options.purge && fs.existsSync(home) && fs.readdirSync(home).some((entry) => entry !== 'backups') && !looksLikeBridgeHome(home)) {
+    throw new Error(`PURGE_REFUSED: ${home} does not look like a WARUDO Agent Bridge home (no install-receipt.json, app/package.json or runtime/state.json); nothing was removed.`);
+  }
   const backupRoot = path.join(backupsDir(home), `${timestamp()}-uninstall`);
   const report = { home, backups: backupRoot };
   const layout = findWarudo({ explicit: options.warudo });
   report.runtime = layout ? { removed: removeRuntime(layout, backupRoot), note: 'Restart WARUDO to unload the bridge.' } : 'warudo-not-found';
-  report.clients = resolveClients(options.clients || 'auto', { ...detectClients() }).map((client) => unregisterClient(client, { backupDir: path.join(backupRoot, 'client-configs') }));
+  report.clients = resolveClients(options.clients || 'auto', options.clients === 'none' ? {} : { ...detectClients() }).map((client) => unregisterClient(client, { backupDir: path.join(backupRoot, 'client-configs') }));
   if (options.purge) {
-    for (const entry of fs.readdirSync(home)) {
-      if (entry !== 'backups') fs.rmSync(path.join(home, entry), { recursive: true, force: true });
+    // Nothing may have created the home (no runtime or client to back up); the report still has to come back.
+    for (const entry of fs.existsSync(home) ? fs.readdirSync(home) : []) {
+      if (entry !== 'backups') removeTree(path.join(home, entry));
     }
     report.purged = true;
   }
   return report;
+}
+
+// A cold Windows start with a Defender scan can pass 5 s, so the default is 10 s.
+const SELF_TEST_TIMEOUT_MS = Number(process.env.WARUDO_AGENT_BRIDGE_SELF_TEST_TIMEOUT_MS) || 10000;
+
+// Starts the installed MCP server and asks what a client would ask: a 2026-07-28 tools/list and a
+// 2025-06-18 initialize. The child never touches WARUDO for these. Always killed after the timeout (10 s by default).
+export function mcpSelfTest(entry, { home, timeoutMs = SELF_TEST_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    const replies = new Map();
+    let settled = false;
+    let timer = null;
+    let child = null;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child) { child.stdin.destroy(); child.kill(); }
+      resolve(result);
+    };
+    const check = () => {
+      const list = replies.get(1);
+      const init = replies.get(2);
+      if (!list || !init) return;
+      const tools = list.result && list.result.tools;
+      if (list.error || !Array.isArray(tools) || tools.length === 0) return finish({ ok: false, detail: `tools/list returned ${list.error ? `error ${list.error.message}` : 'no tools'} under 2026-07-28` });
+      if (!Number.isInteger(list.result.ttlMs) || list.result.ttlMs < 0) return finish({ ok: false, detail: `tools/list under 2026-07-28 lacks a valid ttlMs (${JSON.stringify(list.result.ttlMs)}); Claude Code drops every tool` });
+      if (!['public', 'private'].includes(list.result.cacheScope)) return finish({ ok: false, detail: `tools/list under 2026-07-28 lacks a valid cacheScope (${JSON.stringify(list.result.cacheScope)}); Claude Code drops every tool` });
+      if (init.error || !init.result || !init.result.protocolVersion) return finish({ ok: false, detail: `initialize 2025-06-18 failed${init.error ? `: ${init.error.message}` : ''}` });
+      finish({ ok: true, detail: `${tools.length} tools, ttlMs ${list.result.ttlMs}, cacheScope ${list.result.cacheScope}; initialize 2025-06-18 -> ${init.result.protocolVersion}`, tools: tools.map((tool) => tool.name) });
+    };
+    try {
+      child = spawn(process.execPath, [entry, 'mcp'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, env: home ? { ...process.env, WARUDO_AGENT_BRIDGE_HOME: home } : process.env });
+    } catch (error) {
+      finish({ ok: false, detail: `cannot start ${entry}: ${error.message}` });
+      return;
+    }
+    timer = setTimeout(() => finish({ ok: false, detail: `no complete reply within ${timeoutMs} ms` }), timeoutMs);
+    child.on('error', (error) => finish({ ok: false, detail: `cannot start ${entry}: ${error.message}` }));
+    child.on('close', (code) => finish({ ok: false, detail: `server exited early (code ${code})` }));
+    child.stdin.on('error', () => { /* the exit handler reports it */ });
+    let buffered = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => {
+      buffered += chunk;
+      let newline;
+      while ((newline = buffered.indexOf('\n')) >= 0) {
+        const line = buffered.slice(0, newline).trim();
+        buffered = buffered.slice(newline + 1);
+        if (!line) continue;
+        try {
+          const message = JSON.parse(line);
+          if (message && message.id !== undefined) replies.set(message.id, message);
+        } catch { /* not a JSON-RPC line */ }
+      }
+      check();
+    });
+    const send = (message) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
+    send({ id: 1, method: 'tools/list', params: { _meta: { 'io.modelcontextprotocol/protocolVersion': '2026-07-28' } } });
+    send({ id: 2, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'warudo-agent-bridge-doctor', version: VERSION } } });
+  });
+}
+
+function readReceipt(home) {
+  try { return JSON.parse(fs.readFileSync(path.join(home, 'install-receipt.json'), 'utf8')); } catch { return null; }
 }
 
 export async function doctor(options = {}) {
@@ -263,6 +577,32 @@ export async function doctor(options = {}) {
     try { return JSON.parse(fs.readFileSync(path.join(appDir(home), 'package.json'), 'utf8')).version; } catch { return null; }
   })();
   add('app', appVersion !== null, appVersion ? `${appVersion} at ${appDir(home)}` : 'not installed; run install');
+  const receipt = readReceipt(home);
+  const source = receipt && receipt.source;
+  if (source) add('install source', null, `${source.kind}${source.commit ? ` ${source.commit.slice(0, 7)}` : ''}${source.dirty === true ? `, dirty (${source.dirtyFiles} files)` : source.dirty === false ? ', clean' : ''} from ${source.root}`);
+  else add('install source', null, receipt ? 'not recorded (installed before receipts kept a source); run install' : 'no install receipt');
+  if (appVersion !== null) {
+    const current = receipt && receipt.appHash ? appHashOf(appDir(home)) : null;
+    if (receipt && receipt.appHash && current === null) {
+      add('app matches receipt', null, 'cannot read every file in the installed app, cannot compare');
+    } else if (receipt && receipt.appHash) {
+      add('app matches receipt', current === receipt.appHash, current === receipt.appHash ? `installed app hash ${current.slice(0, 12)}` : `installed app changed after install (receipt ${receipt.appHash.slice(0, 12)}, now ${current.slice(0, 12)}); run install`);
+    } else {
+      add('app matches receipt', null, 'receipt has no appHash, cannot compare; run install to record it');
+    }
+    const entry = path.join(appDir(home), 'bin', 'warudo-agent-bridge.mjs');
+    if (fs.existsSync(entry)) {
+      const selfTest = await mcpSelfTest(entry, { home });
+      add('mcp self-test', selfTest.ok, selfTest.detail);
+      if (selfTest.ok && !samePath(PACKAGE_ROOT, appDir(home))) {
+        const ours = TOOLS.map((tool) => tool.name);
+        const same = ours.length === selfTest.tools.length && ours.every((name) => selfTest.tools.includes(name));
+        if (!same) add('tool list', null, `installed app has ${selfTest.tools.length} tools, this package has ${ours.length}`);
+      }
+    } else {
+      add('mcp self-test', false, `${entry} is missing; run install`);
+    }
+  }
   try {
     const config = JSON.parse(fs.readFileSync(configPath(home), 'utf8'));
     add('config', true, `${configPath(home)} (componentCall.allow: ${(config.componentCall && config.componentCall.allow || []).length} entries)`);

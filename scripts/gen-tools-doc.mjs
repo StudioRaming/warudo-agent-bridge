@@ -16,6 +16,14 @@ const KIND = {
   destructive: 'removes or replaces user state',
 };
 
+// Tool text is plain prose, so keep Markdown from reading it: "Agent IK <chain>" would become an HTML tag and
+// vanish, "C:\..." would lose its backslash as an escape, and "&lt;" would turn into an entity.
+// "&" goes first, or the "&lt;" written for "<" would itself be escaped.
+const plain = (text) => text
+  .replace(/&(?=[A-Za-z][A-Za-z0-9]*;|#[0-9]+;|#[xX][0-9A-Fa-f]+;)/g, '&amp;')
+  .replace(/\\(?=[!-/:-@[-`{-~])/g, '\\\\')
+  .replace(/<(?=[A-Za-z/!?])/g, '&lt;');
+
 function typeOf(schema) {
   if (!schema) return 'any';
   if (schema.enum) return schema.enum.map((value) => `\`${value}\``).join(' \\| ');
@@ -61,7 +69,7 @@ function render() {
     lines.push('');
     for (const tool of TOOLS.filter((entry) => entry.group === group)) {
       lines.push(`### ${tool.name}`, '');
-      lines.push(tool.description, '');
+      lines.push(plain(tool.description), '');
       const how = tool.local === 'waitLoaded' ? `${tool.operation}, polled by the MCP server`
         : tool.local === 'uiClick' ? `${tool.operation}, after the MCP server finds the element with ui.list`
           : tool.plan ? `${tool.operation}, with a frame timeline the MCP server builds from the arguments` : tool.operation;
@@ -71,7 +79,7 @@ function render() {
         const required = new Set(tool.inputSchema.required || []);
         lines.push('| Parameter | Type | Required | Notes |', '| --- | --- | --- | --- |');
         for (const [name, schema] of properties) {
-          const notes = `${(schema.description || '').replace(/\|/g, '\\|')}${limits(schema)}`.trim();
+          const notes = `${plain(schema.description || '').replace(/\|/g, '\\|')}${limits(schema)}`.trim();
           lines.push(`| \`${name}\` | ${typeOf(schema)} | ${required.has(name) ? 'yes' : ''} | ${notes} |`);
         }
         lines.push('');

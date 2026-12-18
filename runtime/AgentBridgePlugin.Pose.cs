@@ -28,12 +28,23 @@ namespace StudioRaming.WarudoAgentBridge
 
         readonly Dictionary<Guid, PoseState> poses = new Dictionary<Guid, PoseState>();
 
+        // A save path must be X:\... on a drive letter. A UNC or device path (\\server\share, \\?\, \\.\) makes
+        // Windows contact that host, sending the user's NTLM credentials, as soon as the folder is checked, and a
+        // second ':' names an NTFS alternate data stream rather than a file.
+        static bool IsLocalDrivePath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.Length < 3 || path.IndexOf('\0') >= 0) return false;
+            char drive = char.ToUpperInvariant(path[0]);
+            if (drive < 'A' || drive > 'Z' || path[1] != ':' || (path[2] != '\\' && path[2] != '/')) return false;
+            return path.IndexOf(':', 2) < 0;
+        }
+
         // The file behind a bridge preview URI, or null for any other animation.
         string PreviewFileOf(string uri)
         {
             if (string.IsNullOrEmpty(uri) || !uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal)) return null;
             string name = uri.Substring(AnimationUriPrefix.Length);
-            if (!name.StartsWith(PosePreviewPrefix, StringComparison.Ordinal) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+            if (!name.StartsWith(PosePreviewPrefix, StringComparison.OrdinalIgnoreCase) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
             return Context.PersistentDataManager.GetFullPath("CharacterAnimations/" + name);
         }
 
@@ -113,6 +124,8 @@ namespace StudioRaming.WarudoAgentBridge
             throw new ArgumentException("Unknown muscle '" + name + "'. Read the names with warudo_character_pose_get.");
         }
 
+        // A HumanPoseHandler holds native memory and has no finalizer, so every caller disposes it (using);
+        // dropped handlers leaked on each pose get/set/save for as long as WARUDO ran.
         static HumanPoseHandler PoseHandler(CharacterAsset c)
         {
             Animator animator = c.Animator;
@@ -142,8 +155,9 @@ namespace StudioRaming.WarudoAgentBridge
                     }
                     else if (string.IsNullOrEmpty(restore) || !AnimationExists(restore))
                     {
-                        restore = null;
-                        note = "The idle animation from before the pose is unknown or gone, so the pose keeps playing until you pick one with warudo_character_animation.";
+                        // The pose clip is still the idle and nothing replaces it, so keep the state:
+                        // cleanup protects its slot files only while the state exists.
+                        return new { character = c.Name, cleared = false, restoredIdle = (string)null, note = "The idle animation from before the pose is unknown or gone, so the pose keeps playing and its clip stays protected. Pick an idle with warudo_character_animation, then call warudo_character_pose_clear again." };
                     }
                     if (restore != null)
                     {
@@ -167,9 +181,14 @@ namespace StudioRaming.WarudoAgentBridge
 
         object PoseGet(CharacterAsset c, JObject p, PoseState state)
         {
-            var handler = PoseHandler(c);
             var pose = new HumanPose();
-            handler.GetHumanPose(ref pose);
+            Quaternion bodyRotation;
+            using (var handler = PoseHandler(c))
+            {
+                handler.GetHumanPose(ref pose);
+                // HipsOrientation sets the pose on the skeleton and restores every bone before it returns.
+                bodyRotation = BodyRotationOf(c.Animator, handler, pose, RestRotations(c.Animator));
+            }
             string query = ((string)p["query"] ?? "").Trim();
             var muscles = Enumerable.Range(0, HumanTrait.MuscleCount)
                 .Where(i => query.Length == 0 || HumanTrait.MuscleName[i].IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
@@ -196,7 +215,7 @@ namespace StudioRaming.WarudoAgentBridge
             {
                 character = c.Name,
                 bodyHeight = pose.bodyPosition.y,
-                bodyRotation = Wire(pose.bodyRotation.eulerAngles),
+                bodyRotation = Wire(bodyRotation.eulerAngles),
                 muscles,
                 bones,
                 applied = state == null ? null : new { uri = state.AppliedUri, previousIdle = state.PreviousIdle },
@@ -206,7 +225,11 @@ namespace StudioRaming.WarudoAgentBridge
 
         async UniTask<object> PoseSet(CharacterAsset c, JObject p, PoseState state)
         {
-            var handler = PoseHandler(c);
+            using (var handler = PoseHandler(c)) return await PoseSet(c, p, state, handler);
+        }
+
+        async UniTask<object> PoseSet(CharacterAsset c, JObject p, PoseState state, HumanPoseHandler handler)
+        {
             var pose = new HumanPose();
             handler.GetHumanPose(ref pose);
             string baseMode = (string)p["base"] ?? "applied";
@@ -265,11 +288,12 @@ namespace StudioRaming.WarudoAgentBridge
             // limbs, or a joint held at its limit below, would otherwise slide the whole body (folding
             // the legs back for a kneel moved it about 5 cm). The hips stay where the base put them.
             Vector3 hipsTarget = HipsLocal(c, handler, pose);
+            float rootScale = RootScaleY(c.Animator);
             if (p["hipsHeight"] != null)
             {
                 float hipsHeight = (float?)p["hipsHeight"] ?? 0;
                 if (float.IsNaN(hipsHeight) || hipsHeight < 0 || hipsHeight > 3) throw new ArgumentException("hipsHeight must be 0..3 meters.");
-                hipsTarget.y = hipsHeight;
+                hipsTarget.y = hipsHeight / rootScale;
             }
             JObject bones = p["bones"] as JObject;
             string space = ((string)p["space"] ?? "body").ToLowerInvariant();
@@ -293,6 +317,7 @@ namespace StudioRaming.WarudoAgentBridge
                 });
             }
             pose = PlaceHips(c, handler, pose, hipsTarget);
+            Quaternion bodyRotationOut = BodyRotationOf(c.Animator, handler, pose, rest);
 
             // Write the slot that is not playing, and make sure its sibling exists too, so both stay
             // in WARUDO's animation list from the first pose on (see PoseSlotFiles).
@@ -309,9 +334,10 @@ namespace StudioRaming.WarudoAgentBridge
             if (state == null)
             {
                 // Only remember an idle that can actually be played again (a preview clip left over
-                // from a lost pose state may already be deleted).
+                // from a lost pose state may already be deleted). A preview slot is never a real
+                // idle: pose_clear would restore it and then delete both slots.
                 string idle = c.DefaultIdleAnimation;
-                state = new PoseState { PreviousIdle = !string.IsNullOrEmpty(idle) && AnimationExists(idle) ? idle : null };
+                state = new PoseState { PreviousIdle = !string.IsNullOrEmpty(idle) && PreviewFileOf(idle) == null && AnimationExists(idle) ? idle : null };
                 poses[c.Id] = state;
             }
             string previousFile = state.AppliedFile;
@@ -334,7 +360,7 @@ namespace StudioRaming.WarudoAgentBridge
             return new
             {
                 character = c.Name, uri, baseMode, changedMuscles = changed, bonesApplied = bones == null ? 0 : bones.Count,
-                bodyHeight = pose.bodyPosition.y, hipsHeight = Math.Round(hipsTarget.y, 3), bodyRotation = Wire(pose.bodyRotation.eulerAngles),
+                bodyHeight = pose.bodyPosition.y, hipsHeight = Math.Round(hipsTarget.y * rootScale, 3), bodyRotation = Wire(bodyRotationOut.eulerAngles),
                 limited, previousIdle = state.PreviousIdle, persisted = false,
                 shown = new { matched = shown.Matched, maxDifference = shown.MaxDifference, furthestMuscle = shown.FurthestMuscle, waitedMs = shown.WaitedMs, replacedBy = shown.ReplacedBy },
                 note = (limited.Count > 0 ? "Some joints were held at their limit (see limited): the requested direction is not reachable, so ease that aim. " : "") + problem +
@@ -397,7 +423,11 @@ namespace StudioRaming.WarudoAgentBridge
         // the pose has closed most of the gap and stopped getting closer, and reports how far off it is.
         static async UniTask<PoseShown> WaitPoseShown(CharacterAsset c, string uri, float[] target, float timeoutSeconds)
         {
-            var handler = PoseHandler(c);
+            using (var handler = PoseHandler(c)) return await WaitPoseShown(c, handler, uri, target, timeoutSeconds);
+        }
+
+        static async UniTask<PoseShown> WaitPoseShown(CharacterAsset c, HumanPoseHandler handler, string uri, float[] target, float timeoutSeconds)
+        {
             var live = new HumanPose();
             float start = Time.realtimeSinceStartup, deadline = start + timeoutSeconds;
             float initialGap = -1, markGap = 0, markTime = start, worst = 0;
@@ -444,6 +474,21 @@ namespace StudioRaming.WarudoAgentBridge
                 if (t != null) saved.Add(new KeyValuePair<Transform, TransformSnapshot>(t, new TransformSnapshot(t)));
             }
             return saved;
+        }
+
+        // Meters per unit of the character root's frame on the vertical axis: a character scaled 1.2 has hips
+        // 0.42 m above its floor when HipsLocal reads 0.35, so hipsHeight (meters) is divided by this.
+        static float RootScaleY(Animator animator)
+        {
+            float scale = animator.transform.lossyScale.y;
+            return Mathf.Abs(scale) > 1e-4f ? scale : 1f;
+        }
+
+        // The bodyRotation warudo_character_pose_set takes, so pose_get -> pose_set keeps the pose: the hips relative to
+        // the character when the avatar's rest pose is known, else Unity's body rotation, which pose_set then sets as is.
+        static Quaternion BodyRotationOf(Animator animator, HumanPoseHandler handler, HumanPose pose, Dictionary<string, Quaternion> rest)
+        {
+            return rest == null ? pose.bodyRotation : HipsOrientation(animator, handler, pose, rest);
         }
 
         // The hips' position in the character root's frame for a pose.
@@ -774,7 +819,7 @@ namespace StudioRaming.WarudoAgentBridge
         object PoseSave(CharacterAsset c, JObject p, PoseState state)
         {
             string name = Regex.Replace(Required(p, "name").Trim(), @"[^\w\- ]", "_");
-            if (name.Length == 0 || name.Length > 80 || name.StartsWith(PosePreviewPrefix, StringComparison.Ordinal)) throw new ArgumentException("name must be 1..80 characters of letters, digits, space, - or _.");
+            if (name.Length == 0 || name.Length > 80 || name.StartsWith(PosePreviewPrefix, StringComparison.OrdinalIgnoreCase)) throw new ArgumentException("name must be 1..80 characters of letters, digits, space, - or _.");
             bool overwrite = (bool?)p["overwrite"] ?? false;
             string from = (string)p["from"] ?? "applied";
             var pose = new HumanPose();
@@ -787,7 +832,7 @@ namespace StudioRaming.WarudoAgentBridge
             }
             else if (from == "live")
             {
-                PoseHandler(c).GetHumanPose(ref pose);
+                using (var handler = PoseHandler(c)) handler.GetHumanPose(ref pose);
                 pose.bodyPosition = new Vector3(0, pose.bodyPosition.y, 0);
             }
             else throw new ArgumentException("from must be applied or live.");
@@ -798,9 +843,11 @@ namespace StudioRaming.WarudoAgentBridge
             else if (destination == "path")
             {
                 file = Required(p, "path");
-                if (!Path.IsPathRooted(file) || !string.Equals(Path.GetExtension(file), ".anim", StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("path must be an absolute path ending in .anim.");
+                const string pathRule = "path must be an absolute path on a drive letter (C:\\...) ending in .anim.";
+                if (!IsLocalDrivePath(file) || !string.Equals(Path.GetExtension(file), ".anim", StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException(pathRule);
                 file = Path.GetFullPath(file);
+                if (!IsLocalDrivePath(file)) throw new ArgumentException(pathRule);
                 if (!Directory.Exists(Path.GetDirectoryName(file))) throw new ArgumentException("The folder does not exist: " + Path.GetDirectoryName(file));
             }
             else throw new ArgumentException("destination must be warudo or path.");

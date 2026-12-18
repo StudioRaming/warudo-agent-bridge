@@ -13,17 +13,34 @@ export function parseLibraryFolders(text) {
   return paths;
 }
 
+const STEAM_KEYS = [['HKCU\\Software\\Valve\\Steam', 'SteamPath'], ['HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath'], ['HKLM\\SOFTWARE\\Valve\\Steam', 'InstallPath']];
+
+// Registry strings as stored, '' for an absent value. reg.exe prints piped output in the console code page, so a
+// Steam folder with Korean or Japanese characters came back garbled and was never found; PowerShell is asked
+// for UTF-8 instead. Without PowerShell, reg.exe still gets ASCII paths right.
+export function readRegistryStrings(pairs) {
+  const reads = pairs.map(([key, value]) => `[string](Get-ItemProperty -LiteralPath 'Registry::${key}' -Name '${value}' -ErrorAction SilentlyContinue).'${value}'`);
+  try {
+    const output = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding = [Text.Encoding]::UTF8; ${reads.join('; ')}`],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 20_000 });
+    const lines = output.replace(/^\uFEFF/, '').split(/\r?\n/);
+    const values = pairs.map((pair, index) => (lines[index] || '').trim());
+    // All empty can also mean PowerShell ran but could not read (a locked-down policy): let reg.exe try.
+    if (values.some(Boolean)) return values;
+  } catch { /* no PowerShell */ }
+  return pairs.map(([key, value]) => {
+    try {
+      const match = execFileSync('reg', ['query', key, '/v', value], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/REG_SZ\s+(.+)\s*$/m);
+      return match ? match[1].trim() : '';
+    } catch {
+      return ''; // key absent
+    }
+  });
+}
+
 function registrySteamPaths() {
   if (process.platform !== 'win32') return [];
-  const found = [];
-  for (const [key, value] of [['HKCU\\Software\\Valve\\Steam', 'SteamPath'], ['HKLM\\SOFTWARE\\WOW6432Node\\Valve\\Steam', 'InstallPath'], ['HKLM\\SOFTWARE\\Valve\\Steam', 'InstallPath']]) {
-    try {
-      const output = execFileSync('reg', ['query', key, '/v', value], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-      const match = output.match(/REG_SZ\s+(.+)\s*$/m);
-      if (match) found.push(path.normalize(match[1].trim()));
-    } catch { /* key absent */ }
-  }
-  return found;
+  return readRegistryStrings(STEAM_KEYS).filter(Boolean).map((value) => path.normalize(value));
 }
 
 export function steamLibraries({ steamRoots } = {}) {
@@ -63,9 +80,14 @@ export function warudoLayout(candidate) {
 export function findWarudo({ explicit, steamRoots } = {}) {
   const direct = explicit || process.env.WARUDO_PATH;
   if (direct) return warudoLayout(direct);
+  // Steam leaves the folder behind on uninstall when it still holds user files, and WARUDO keeps characters
+  // and scenes in StreamingAssets. A library that has Warudo.exe wins over an earlier leftover folder.
+  let leftover = null;
   for (const library of steamLibraries({ steamRoots })) {
     const layout = warudoLayout(path.join(library, WARUDO_DIR));
-    if (layout) return layout;
+    if (!layout) continue;
+    if (fs.existsSync(layout.executable)) return layout;
+    leftover = leftover || layout;
   }
-  return null;
+  return leftover;
 }

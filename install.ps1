@@ -16,7 +16,8 @@
 
 function Install-WarudoAgentBridge {
   param(
-    [string]$Clients = $env:WARUDO_AGENT_BRIDGE_CLIENTS,
+    # string[]: PowerShell parses -Clients claude-code,codex as an array, and [string] would join it with a space.
+    [string[]]$Clients = $env:WARUDO_AGENT_BRIDGE_CLIENTS,
     [string]$Warudo = $env:WARUDO_PATH,
     [string]$Source = $env:WARUDO_AGENT_BRIDGE_SOURCE,
     [switch]$SkipRuntime
@@ -63,14 +64,33 @@ function Install-WarudoAgentBridge {
   }
 
   $arguments = @('--yes', $Source, 'install')
-  if ($Clients) { $arguments += @('--clients', $Clients) }
-  if ($Warudo) { $arguments += @('--warudo', $Warudo) }
+  if ($Clients) { $arguments += @('--clients', ($Clients -join ',')) }
+  # Trailing \ dropped (a drive root keeps its own): Windows PowerShell 5.1 quotes a value with a space as
+  # "D:\Steam Library\Warudo\" and node reads the final \" as a literal quote.
+  if ($Warudo) { $arguments += @('--warudo', ($Warudo -replace '(?<=[^\\:])\\+$', '')) }
   if ($SkipRuntime) { $arguments += '--skip-runtime' }
 
+  # Not & npx: PowerShell resolves it to npx.ps1, which the Windows default execution policy (Restricted) refuses
+  # to load while irm | iex itself still runs. npx.cmd would pass the arguments through cmd.exe, which cuts a
+  # folder name at & or ^ and expands %NAME%, so run npm's npx-cli.js with node the way both of them do.
+  # A shim without npm beside it (volta, scoop) is called as it is.
+  # -All keeps PATH order, so this is the npx the user would get; the extensionless npx is the sh script.
+  $npx = Get-Command npx -CommandType Application -All -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in '.cmd', '.exe' } | Select-Object -First 1
+  if (-not $npx) {
+    Write-Host 'npx was not found next to Node.js. Reinstall Node.js LTS from https://nodejs.org, open a new PowerShell window and run this installer again.' -ForegroundColor Red
+    return
+  }
+  $npxDir = Split-Path -Parent $npx.Source
+  $npxCli = Join-Path $npxDir 'node_modules\npm\bin\npx-cli.js'
+  $nodeExe = Join-Path $npxDir 'node.exe'
+  if (-not (Test-Path -LiteralPath $nodeExe)) { $nodeExe = 'node' }
+
   Write-Host "Running: npx $($arguments -join ' ')" -ForegroundColor DarkGray
-  & npx @arguments
+  if (Test-Path -LiteralPath $npxCli) { & $nodeExe $npxCli @arguments }
+  else { & $npx.Source @arguments }
   if ($LASTEXITCODE -ne 0) {
-    Write-Host "The installer stopped with exit code $LASTEXITCODE. Details are above; 'npx --yes $Source doctor' checks the setup." -ForegroundColor Red
+    Write-Host "The installer stopped with exit code $LASTEXITCODE. Details are above; 'npx.cmd --yes $Source doctor' checks the setup." -ForegroundColor Red
     return
   }
   Write-Host ''

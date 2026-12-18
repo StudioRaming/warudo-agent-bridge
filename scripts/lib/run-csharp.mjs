@@ -48,8 +48,23 @@ export function runCSharp({ name, sources, newtonsoft = false }) {
     const run = spawnSync('dotnet', ['exec', out], { encoding: 'utf8', cwd: work });
     return { status: run.status ?? 1, stdout: run.stdout, stderr: run.stderr };
   } finally {
-    fs.rmSync(work, { recursive: true, force: true });
+    removeTree(work);
   }
+}
+
+// Not fs.rmSync: on Windows, Node 24.11's rmSync ends the process (0xC0000409) when the path holds CJK letters,
+// which a TEMP under a Korean or Japanese user name does. The work folder holds only plain files.
+function removeTree(target) {
+  let stat;
+  try {
+    stat = fs.lstatSync(target);
+  } catch (error) {
+    if (error.code === 'ENOENT') return;
+    throw error;
+  }
+  if (!stat.isDirectory()) return fs.unlinkSync(target);
+  for (const name of fs.readdirSync(target)) removeTree(path.join(target, name));
+  fs.rmdirSync(target);
 }
 
 export function finish(result) {

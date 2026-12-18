@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { removeTemp } from './helpers/temp.mjs';
 
 // The framing math of warudo_character_shot is pure C# (runtime/AgentBridgePlugin.ShotMath.cs). This test builds it on its
 // own with the .NET SDK that scripts/compile-runtime.mjs needs anyway, and skips when there is none.
@@ -21,6 +22,6 @@ test('upper framing aims at the center of its box and leaves even margins (pure 
     assert.deepEqual(lines.filter((line) => line.startsWith('FAIL')), []);
     assert.equal(run.status, 0);
   } finally {
-    fs.rmSync(artifacts, { recursive: true, force: true });
+    removeTemp(artifacts);
   }
 });

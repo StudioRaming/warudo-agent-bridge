@@ -52,6 +52,7 @@ namespace StudioRaming.WarudoAgentBridge
             }
             GameObject go = ObjectById(p);
             if (op == "object.get") return DescribeObject(go, true);
+            if (op == "object.magica") return MagicaOperation(go);
             if (op == "object.transform")
             {
                 Vector3? position = p["position"] == null ? (Vector3?)null : Vector(p["position"]);
@@ -112,17 +113,28 @@ namespace StudioRaming.WarudoAgentBridge
                     beforeValues[value.Key] = value.Key.Get();
                     before[value.Key.Name] = FieldValue(beforeValues[value.Key]);
                 }
+                var applied = new HashSet<ComponentWrite>();
                 try
-                {
-                    foreach (var value in prepared) value.Key.Set(value.Value);
-                }
-                catch
                 {
                     foreach (var value in prepared)
                     {
-                        try { value.Key.Set(beforeValues[value.Key]); }
-                        catch { }
+                        value.Key.Set(value.Value);
+                        applied.Add(value.Key);
                     }
+                }
+                catch (Exception applyError)
+                {
+                    // Every write is put back, the failed one too. One that was applied and cannot be put back leaves the
+                    // component half changed; say so, as asset.patch does.
+                    var rollbackFailures = new List<string>();
+                    foreach (var value in prepared)
+                    {
+                        try { value.Key.Set(beforeValues[value.Key]); }
+                        catch (Exception) { if (applied.Contains(value.Key)) rollbackFailures.Add(value.Key.Name); }
+                    }
+                    if (rollbackFailures.Count > 0)
+                        throw new InvalidOperationException("PARTIAL_ROLLBACK: " + applyError.GetBaseException().Message +
+                            " before=" + before.ToString(Newtonsoft.Json.Formatting.None) + " rollbackFailures=" + string.Join(",", rollbackFailures));
                     throw;
                 }
                 var after = new JObject();
@@ -218,6 +230,13 @@ namespace StudioRaming.WarudoAgentBridge
                 type == typeof(double) || type == typeof(string) || type.IsEnum || type == typeof(Vector2) ||
                 type == typeof(Vector3) || type == typeof(Vector4) || type == typeof(Quaternion) || type == typeof(Color);
         }
+        // A patch's before value must restore the field. Strings therefore read back whole up to the write limit, and a
+        // longer one reads back cut short with a marker that keeps it over the limit, so writing it back fails instead
+        // of silently cutting the text. A value redacted on read is refused the same way.
+        const int MaxStringChars = 2048;
+        const string TruncatedMarker = "...(truncated)";
+        const string Redacted = "REDACTED";
+
         object ConvertValue(JToken token, Type type)
         {
             if (type == typeof(bool)) return token.Type == JTokenType.Boolean ? token.Value<bool>() : throw new ArgumentException("Expected boolean.");
@@ -239,8 +258,11 @@ namespace StudioRaming.WarudoAgentBridge
             }
             if (type == typeof(string))
             {
+                if (token.Type == JTokenType.Null) return null; // a read shows an unset string as null
                 string value = token.Type == JTokenType.String ? token.Value<string>() : null;
-                if (value == null || value.Length > 2048) throw new ArgumentException("Expected a bounded string.");
+                if (value == null || value.Length > MaxStringChars)
+                    throw new ArgumentException("Expected a string of at most " + MaxStringChars + " characters. A longer value reads back cut short and cannot be written back.");
+                if (value == Redacted) throw new ArgumentException("REDACTED is what a read shows for a value that looks like a credential; it cannot restore the original. Pass the real value.");
                 return value;
             }
             if (type.IsEnum)
@@ -271,7 +293,10 @@ namespace StudioRaming.WarudoAgentBridge
                 if (!(token is JArray) || token.Count() != 4) throw new ArgumentException("Expected a 4-number quaternion.");
                 float[] a = token.ToObject<float[]>();
                 if (a.Any(x => float.IsNaN(x) || float.IsInfinity(x) || Mathf.Abs(x) > 1.1f)) throw new ArgumentException("Invalid quaternion.");
-                return new Quaternion(a[0], a[1], a[2], a[3]);
+                // [0,0,0,0] passes the range check but is no rotation (Unity logs it as invalid and the transform breaks).
+                float length = Mathf.Sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2] + a[3] * a[3]);
+                if (length < 0.001f) throw new ArgumentException("Invalid quaternion: length is zero; identity is [0,0,0,1].");
+                return new Quaternion(a[0] / length, a[1] / length, a[2] / length, a[3] / length);
             }
             if (type == typeof(Vector3)) return Vector(token);
             if (type == typeof(Color))

@@ -5,14 +5,16 @@ using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 using Warudo.Core;
+using Warudo.Plugins.Core.Assets.Character;
 
 namespace StudioRaming.WarudoAgentBridge
 {
     // Keeps the bridge's own files bounded. Only files the bridge created are ever deleted.
     public sealed partial class AgentBridgePlugin
     {
+        static volatile bool commandLogRotationNeeded;
         const string PosePreviewPrefix = "_AgentPose_";
-        static readonly System.Text.RegularExpressions.Regex PosePreviewReference = new System.Text.RegularExpressions.Regex(@"_AgentPose_[0-9a-f]{8}_[0-9a-f]{8}\.anim");
+        static readonly System.Text.RegularExpressions.Regex PosePreviewReference = new System.Text.RegularExpressions.Regex(@"_AgentPose_[0-9a-f]{8}_(?:[ab]|[0-9a-f]{8})\.anim", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
         sealed class CleanupPlan
         {
@@ -20,7 +22,15 @@ namespace StudioRaming.WarudoAgentBridge
             public RetentionPolicy Policy;
             public HashSet<string> Protected;
             public bool DryRun;
+            // Main-thread snapshots (character id -> appliedUri, open scene character ids) for the
+            // orphan pose state check, and the queue Clean hands its decisions back through.
+            public Dictionary<Guid, string> PoseSnapshot = new Dictionary<Guid, string>();
+            public HashSet<Guid> OpenSceneIds = new HashSet<Guid>();
+            public bool OpenSceneKnown;
+            public System.Collections.Concurrent.ConcurrentQueue<KeyValuePair<Guid, string>> OrphanDrops;
         }
+
+        readonly System.Collections.Concurrent.ConcurrentQueue<KeyValuePair<Guid, string>> orphanPoseDrops = new System.Collections.Concurrent.ConcurrentQueue<KeyValuePair<Guid, string>>();
 
         void ScheduleMaintenance()
         {
@@ -33,10 +43,13 @@ namespace StudioRaming.WarudoAgentBridge
             });
         }
 
-        object RunMaintenance(bool dryRun)
+        // Clean reads every saved scene in full (400 MB over 311 scenes measured on a working PC, 1.3-1.6 s) and deletes
+        // files, so it runs on the thread pool like the scheduled run; only the plan, which reads WARUDO state, is built here.
+        async Cysharp.Threading.Tasks.UniTask<object> RunMaintenance(bool dryRun)
         {
             RefreshConfig();
-            return Clean(NewCleanupPlan(dryRun));
+            CleanupPlan plan = NewCleanupPlan(dryRun);
+            return await Cysharp.Threading.Tasks.UniTask.RunOnThreadPool(() => Clean(plan));
         }
 
         CleanupPlan NewCleanupPlan(bool dryRun)
@@ -49,7 +62,43 @@ namespace StudioRaming.WarudoAgentBridge
             }
             catch (Exception) { }
             var protectedFiles = new HashSet<string>(ActivePoseFiles().Select(SamePath), StringComparer.OrdinalIgnoreCase);
-            return new CleanupPlan { Root = root, AnimationsDir = animations, ScenesDir = scenes, Policy = retention, Protected = protectedFiles, DryRun = dryRun };
+            var plan = new CleanupPlan { Root = root, AnimationsDir = animations, ScenesDir = scenes, Policy = retention, Protected = protectedFiles, DryRun = dryRun, OrphanDrops = orphanPoseDrops };
+            // Snapshot for the orphan check. Pose state and the open scene belong to the main thread;
+            // Clean only sees these copies and never reads or writes them live.
+            foreach (var pair in poses) plan.PoseSnapshot[pair.Key] = pair.Value.AppliedUri;
+            try
+            {
+                if (Context.OpenedScene != null)
+                {
+                    foreach (CharacterAsset c in Context.OpenedScene.GetAssets().Values.OfType<CharacterAsset>()) plan.OpenSceneIds.Add(c.Id);
+                    plan.OpenSceneKnown = true;
+                }
+            }
+            catch (Exception e) { Debug.LogWarning("[WARUDO Agent Bridge] Could not list scene characters for the pose state check: " + e.Message); }
+            return plan;
+        }
+
+        // Applies the orphan decisions Clean made on the thread pool. Main thread only (OnUpdate).
+        // A state is dropped only if its character is still out of the open scene and the entry is
+        // unchanged since the snapshot; a pose_set in between keeps it.
+        void ApplyOrphanPoseDrops()
+        {
+            if (orphanPoseDrops.IsEmpty) return;
+            bool changed = false;
+            KeyValuePair<Guid, string> drop;
+            while (orphanPoseDrops.TryDequeue(out drop))
+            {
+                PoseState state;
+                if (!poses.TryGetValue(drop.Key, out state) || state.AppliedUri != drop.Value) continue;
+                try
+                {
+                    if (Context.OpenedScene == null || Context.OpenedScene.GetAssets().Values.OfType<CharacterAsset>().Any(c => c.Id == drop.Key)) continue;
+                }
+                catch (Exception) { continue; }
+                poses.Remove(drop.Key);
+                changed = true;
+            }
+            if (changed) SavePoseState();
         }
 
         // WARUDO's data paths use '/', FileInfo.FullName uses '\'. Compare paths only in this form.
@@ -64,33 +113,102 @@ namespace StudioRaming.WarudoAgentBridge
             var report = new Dictionary<string, object>();
             var p = plan.Policy;
 
-            report["responses"] = Delete(plan, Files(Path.Combine(plan.Root, "responses"), "*.json").Where(f => now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.ResponsesHours)));
+            report["responses"] = Delete(plan, Files(Path.Combine(plan.Root, "responses"), "*.json").Where(f => OlderThanHours(now, f.LastWriteTimeUtc, p.ResponsesHours)));
 
             var evidence = Files(Path.Combine(plan.Root, "evidence"), "*.png").OrderByDescending(f => f.LastWriteTimeUtc).ToList();
-            report["evidence"] = Delete(plan, evidence.Where((f, index) => index >= p.EvidenceMaxFiles || now - f.LastWriteTimeUtc > TimeSpan.FromDays(p.EvidenceDays)));
+            report["evidence"] = Delete(plan, evidence.Where((f, index) => index >= p.EvidenceMaxFiles || OlderThanHours(now, f.LastWriteTimeUtc, p.EvidenceDays * 24)));
 
             // Snapshot files share a 32-hex id prefix: <id>.json, <id>.meta.json, <id>.saved-scene.json.
             var snapshotGroups = Files(Path.Combine(plan.Root, "snapshots"), "*.json")
                 .GroupBy(f => f.Name.Length >= 32 ? f.Name.Substring(0, 32) : f.Name)
                 .OrderByDescending(g => g.Max(f => f.LastWriteTimeUtc)).ToList();
             report["snapshots"] = Delete(plan, snapshotGroups.Skip(p.SnapshotsKeep)
-                .Where(g => now - g.Max(f => f.LastWriteTimeUtc) > TimeSpan.FromDays(p.SnapshotsDays)).SelectMany(g => g));
+                .Where(g => OlderThanHours(now, g.Max(f => f.LastWriteTimeUtc), p.SnapshotsDays * 24)).SelectMany(g => g));
 
-            if (!string.IsNullOrEmpty(plan.AnimationsDir))
+            // One read per saved scene serves two checks: preview clips a scene still uses as its idle
+            // animation are never deleted, and a pose state whose character is in neither the open
+            // scene nor any saved scene is an orphan (Character.cs keeps it on purpose when a character
+            // is deleted). Any read error means no orphan is reported at all, and no preview is deleted
+            // either: a scene that could not be read may still use one. A missing Scenes folder is not a
+            // read error, since then there is nothing to protect. Bridge snapshots protect previews too (below).
+            bool wantPreviews = !string.IsNullOrEmpty(plan.AnimationsDir);
+            var remaining = new HashSet<Guid>(plan.PoseSnapshot.Keys);
+            remaining.ExceptWith(plan.OpenSceneIds);
+            bool wantOrphans = plan.OpenSceneKnown && remaining.Count > 0 && !string.IsNullOrEmpty(plan.ScenesDir);
+            bool scanned = true;
+            bool referenceReadFailed = false;
+            if ((wantPreviews || wantOrphans) && !string.IsNullOrEmpty(plan.ScenesDir))
             {
-                // A saved scene may still use a preview pose as its idle animation; never delete those.
-                foreach (FileInfo scene in Files(plan.ScenesDir, "*.json"))
+                FileInfo[] sceneFiles = new FileInfo[0];
+                // AllDirectories: saved scenes may be filed in subfolders. A locked subfolder throws here.
+                try { if (Directory.Exists(plan.ScenesDir)) sceneFiles = new DirectoryInfo(plan.ScenesDir).GetFiles("*.json", SearchOption.AllDirectories); else scanned = false; }
+                catch (IOException) { scanned = false; referenceReadFailed = true; }
+                catch (UnauthorizedAccessException) { scanned = false; referenceReadFailed = true; }
+                foreach (FileInfo scene in sceneFiles)
                 {
                     try
                     {
-                        foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(File.ReadAllText(scene.FullName)))
-                            plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
+                        string text = File.ReadAllText(scene.FullName);
+                        if (wantPreviews)
+                            foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(text))
+                                plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
+                        if (remaining.Count > 0)
+                            remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
                     }
-                    catch (IOException) { }
+                    catch (IOException) { scanned = false; referenceReadFailed = true; }
+                    catch (UnauthorizedAccessException) { scanned = false; referenceReadFailed = true; }
                 }
-                report["posePreviews"] = Delete(plan, Files(plan.AnimationsDir, PosePreviewPrefix + "*")
-                    .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && now - f.LastWriteTimeUtc > TimeSpan.FromHours(p.PosePreviewHours)));
             }
+            // Preview files past PosePreviewHours that no saved scene protects. A bridge snapshot can
+            // still name one of them, so the snapshot pass below checks these candidates too.
+            var previewCandidates = new List<FileInfo>();
+            if (wantPreviews && !referenceReadFailed)
+                previewCandidates = Files(plan.AnimationsDir, PosePreviewPrefix + "*")
+                    .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && OlderThanHours(now, f.LastWriteTimeUtc, p.PosePreviewHours)).ToList();
+            bool OrphansPending() { return wantOrphans && scanned && remaining.Count > 0; }
+            bool PreviewsPending() { return previewCandidates.Any(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName)))); }
+
+            // A character that only exists in a bridge scene snapshot (before-open, before-restore) can
+            // come back through scene.restore, so snapshot bodies count as references too, and a snapshot
+            // can name a preview slot as a character's idle. They are large, so one pass reads them only
+            // while an orphan id or a preview candidate still needs a reference, and stops once neither does.
+            if (!referenceReadFailed && (OrphansPending() || PreviewsPending()))
+            {
+                string snapshots = Path.Combine(plan.Root, "snapshots");
+                try
+                {
+                    if (Directory.Exists(snapshots))
+                        foreach (FileInfo snapshot in new DirectoryInfo(snapshots).GetFiles("*.json"))
+                        {
+                            if (snapshot.Name.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase) || snapshot.Name.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase)) continue;
+                            string text = File.ReadAllText(snapshot.FullName);
+                            if (wantPreviews)
+                                foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(text))
+                                    plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
+                            remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
+                            if (!OrphansPending() && !PreviewsPending()) break;
+                        }
+                }
+                catch (IOException) { scanned = false; referenceReadFailed = true; }
+                catch (UnauthorizedAccessException) { scanned = false; referenceReadFailed = true; }
+            }
+            var orphans = new List<string>();
+            if (wantOrphans && scanned)
+            {
+                foreach (Guid id in remaining)
+                {
+                    orphans.Add(id.ToString());
+                    // The drop is applied on the main thread. Its slot files stay protected in this run
+                    // (the protected set was built before the decision) and are deleted by the next one.
+                    if (!plan.DryRun && plan.OrphanDrops != null) plan.OrphanDrops.Enqueue(new KeyValuePair<Guid, string>(id, plan.PoseSnapshot[id]));
+                }
+            }
+            report["orphanPoseStates"] = orphans;
+            if (wantPreviews && referenceReadFailed)
+                report["posePreviews"] = new { skipped = "REFERENCE_SCAN_FAILED: a saved scene or bridge snapshot could not be read, so no preview was deleted" };
+            else if (wantPreviews)
+                report["posePreviews"] = Delete(plan, Files(plan.AnimationsDir, PosePreviewPrefix + "*")
+                    .Where(f => !plan.Protected.Contains(SamePath(StripBundle(f.FullName))) && OlderThanHours(now, f.LastWriteTimeUtc, p.PosePreviewHours)));
 
             report["temporary"] = Delete(plan, new[] { "requests", "responses", "evidence", "snapshots" }
                 .SelectMany(sub => Files(Path.Combine(plan.Root, sub), "*.tmp").Concat(Files(Path.Combine(plan.Root, sub), "*.withdrawn")))
@@ -98,22 +216,27 @@ namespace StudioRaming.WarudoAgentBridge
 
             string log = Path.Combine(plan.Root, "commands.jsonl");
             bool rotated = false;
-            if (File.Exists(log) && new FileInfo(log).Length > p.CommandLogMaxMB * 1024 * 1024)
+            long logBytes = 0;
+            // The main thread may move commands.jsonl away between the check and the read; a vanished file needs no rotation.
+            try { logBytes = new FileInfo(log).Length; }
+            catch (FileNotFoundException) { }
+            if (logBytes > p.CommandLogMaxMB * 1024 * 1024)
             {
                 rotated = true;
-                if (!plan.DryRun)
-                {
-                    try
-                    {
-                        File.Copy(log, Path.Combine(plan.Root, "commands.1.jsonl"), true);
-                        File.WriteAllText(log, "");
-                    }
-                    catch (IOException) { rotated = false; }
-                }
+                // The main thread rotates before its next commands.jsonl append; rotating here would race its writes.
+                if (!plan.DryRun) commandLogRotationNeeded = true;
             }
-            report["commandLogRotated"] = rotated;
+            report["commandLogRotationScheduled"] = rotated;
             report["dryRun"] = plan.DryRun;
             return report;
+        }
+
+        // Retention values come from config.json, where a huge number or Infinity means "keep". TimeSpan.FromDays
+        // overflows past about 10.6 million days and the exception stopped every cleanup step after it, so ages are
+        // compared as doubles and never turned into a TimeSpan.
+        static bool OlderThanHours(DateTime now, DateTime written, double hours)
+        {
+            return (now - written).TotalHours > hours;
         }
 
         static string StripBundle(string path)
