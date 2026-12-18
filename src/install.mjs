@@ -288,7 +288,9 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
       // The old runtime has already left Playground. A failure here (an antivirus holding the new file, a full
       // disk) used to leave Playground with an empty folder and WARUDO with no bridge at all, so put it back.
       if (error.movedEntry) moved.push(error.movedEntry);
-      removeTree(staged);
+      // A lock that stopped the rename can stop this delete too; that must not skip the restore below.
+      let stagedLeft = null;
+      try { removeTree(staged); } catch (cleanupError) { stagedLeft = cleanupError; }
       // The new file is renamed in last, so a target file here is the old runtime, not yet moved: a 0.1 folder
       // failed before it. Keep it, and put back whatever already left.
       if (!fs.existsSync(targetFile)) {
@@ -309,6 +311,7 @@ export function installRuntime(layout, { backupRoot, source = PACKAGE_ROOT, waru
       }
       if (restored && complete) error.message += ' The previous runtime was put back; run install again.';
       else if (!complete) error.message += ` Some of the previous runtime could not be put back; copy it from ${backupRoot} or run install again.`;
+      if (stagedLeft) error.message += ` The staged file ${staged} could not be deleted (${stagedLeft.message}); delete it once nothing holds it.`;
       throw error;
     }
   }

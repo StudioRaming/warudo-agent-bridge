@@ -256,6 +256,33 @@ test('a failed runtime swap puts the previous runtime back instead of leaving Pl
   removeTemp(base);
 });
 
+test('the previous runtime is put back even when the staged bundle cannot be deleted either', () => {
+  const base = temp();
+  const layout = warudoLayout(fakeWarudo(base));
+  const folder = path.join(layout.playground, PLAYGROUND_FOLDER);
+  fs.mkdirSync(folder, { recursive: true });
+  const old = 'public sealed partial class AgentBridgePlugin { const string Version = "0.1.9"; }\n';
+  fs.writeFileSync(path.join(folder, RUNTIME_FILE), old);
+  // One scanner lock holds the new bundle: renaming it into Playground fails, and so does deleting it.
+  const { renameSync, unlinkSync } = fs;
+  fs.renameSync = (from, to) => {
+    if (String(to).endsWith(RUNTIME_FILE) && String(from).endsWith('.tmp')) throw Object.assign(new Error(`EPERM: operation not permitted, rename '${from}' -> '${to}'`), { code: 'EPERM' });
+    return renameSync(from, to);
+  };
+  fs.unlinkSync = (file) => {
+    if (String(file).endsWith('.tmp')) throw Object.assign(new Error(`EBUSY: resource busy or locked, unlink '${file}'`), { code: 'EBUSY' });
+    return unlinkSync(file);
+  };
+  try {
+    assert.throws(() => installRuntime(layout, { backupRoot: path.join(base, 'backup') }), /EPERM.*previous runtime was put back.*could not be deleted/s);
+  } finally {
+    fs.renameSync = renameSync;
+    fs.unlinkSync = unlinkSync;
+  }
+  assert.equal(fs.readFileSync(path.join(folder, RUNTIME_FILE), 'utf8'), old);
+  removeTemp(base);
+});
+
 // The lock that stops the swap can also stop the removal of the old folder halfway: a terminal whose current
 // folder is the runtime folder blocks the rename and the final rmdir, and a scanner can hold a parked file.
 test('an old runtime folder that is only half removed is put back too', () => {
