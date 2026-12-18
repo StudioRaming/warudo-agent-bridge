@@ -56,13 +56,13 @@ test("pose_clear keeps the pose state when the earlier idle is unknown or gone",
 // Snapshots are taken before scene.open and scene.restore, so a snapshot can still name a preview slot
 // as a character's idle. Its body must protect that slot, or cleanup deletes a file a restore brings back.
 test("the snapshot-body loop protects preview slots as well as character ids", () => {
-  const listing = maintenance.indexOf('new DirectoryInfo(snapshots).GetFiles("*.json")');
+  const listing = maintenance.lastIndexOf('new DirectoryInfo(snapshots).GetFiles("*.json")'); // Clean's loop, after ReferencedPreviewFiles
   assert.ok(listing >= 0, "snapshot listing not found in Maintenance.cs");
   const loopEnd = maintenance.indexOf("catch (IOException)", listing);
   assert.ok(loopEnd > listing, "snapshot loop end not found in Maintenance.cs");
   const loop = maintenance.slice(listing, loopEnd);
-  assert.match(loop, /PosePreviewReference\.Matches/);
-  assert.match(loop, /plan\.Protected\.Add/);
+  assert.match(loop, /AddPreviewReferences\(text, plan\.AnimationsDir, plan\.Protected\)/);
+  assert.match(maintenance, /static void AddPreviewReferences\([^)]*\)\s*\{\s*foreach \([\w.]+ match in PosePreviewReference\.Matches\(text\)\)\s*into\.Add/);
 });
 
 // A scene or snapshot that could not be read may still use a preview, so no preview is deleted in that case.
@@ -70,4 +70,24 @@ test("a failed saved-scene or snapshot read skips preview deletion", () => {
   assert.match(maintenance, /if \(wantPreviews && referenceReadFailed\)\s*\n\s*report\["posePreviews"\] = new \{ skipped = "REFERENCE_SCAN_FAILED: a saved scene or bridge snapshot/);
   assert.match(maintenance, /catch \(IOException\) \{ scanned = false; referenceReadFailed = true; \}/);
   assert.match(maintenance, /catch \(UnauthorizedAccessException\) \{ scanned = false; referenceReadFailed = true; \}/);
+});
+
+// pose_clear and the legacy-preview cleanup in pose_set used to delete slot files at once. A saved scene or a bridge
+// snapshot taken while the pose was the idle still names those files, so a delete there broke the reopened scene.
+// Every delete goes through DeleteUnreferencedPoseFiles, which asks the same reference scan Maintenance.cs uses.
+test("pose files are deleted only after the saved-scene and snapshot reference check", () => {
+  const calls = [...pose.matchAll(/\bDeletePoseFile\(/g)].map((match) => match.index);
+  const helper = pose.indexOf("UniTask<PoseFileCleanup> DeleteUnreferencedPoseFiles(");
+  assert.ok(helper >= 0, "DeleteUnreferencedPoseFiles not found in Pose.cs");
+  const end = pose.indexOf("\n        }\n", helper);
+  const outside = calls.filter((index) => index < helper || index > end).filter((index) => pose.slice(pose.lastIndexOf("\n", index), index).indexOf("static void") < 0);
+  assert.deepEqual(outside, [], "DeletePoseFile may only be called from DeleteUnreferencedPoseFiles");
+  assert.match(pose.slice(helper, end), /ReferencedPreviewFiles\(/);
+  assert.match(maintenance, /static HashSet<string> ReferencedPreviewFiles\(/);
+});
+
+test("pose_clear reports the pose files it kept", () => {
+  const start = pose.indexOf('case "character.pose.clear"');
+  const end = pose.indexOf('case "character.pose.save"');
+  assert.match(pose.slice(start, end), /keptFiles/);
 });

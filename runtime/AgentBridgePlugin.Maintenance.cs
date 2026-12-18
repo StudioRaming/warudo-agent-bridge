@@ -107,6 +107,36 @@ namespace StudioRaming.WarudoAgentBridge
             return Path.GetFullPath(path).Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
         }
 
+        static void AddPreviewReferences(string text, string animationsDir, HashSet<string> into)
+        {
+            foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(text))
+                into.Add(SamePath(Path.Combine(animationsDir, match.Value)));
+        }
+
+        // Preview clips that a saved scene or a bridge snapshot still names, for pose_clear and the legacy-preview
+        // delete in pose_set (the same rule Clean applies to preview files). Returns null when a scene or snapshot
+        // could not be read: then nothing may be deleted, since an unread file may name the clip. Runs on the thread pool.
+        static HashSet<string> ReferencedPreviewFiles(string root, string scenesDir, string animationsDir)
+        {
+            var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                if (!string.IsNullOrEmpty(scenesDir) && Directory.Exists(scenesDir))
+                    foreach (FileInfo scene in new DirectoryInfo(scenesDir).GetFiles("*.json", SearchOption.AllDirectories))
+                        AddPreviewReferences(File.ReadAllText(scene.FullName), animationsDir, found);
+                string snapshots = Path.Combine(root, "snapshots");
+                if (Directory.Exists(snapshots))
+                    foreach (FileInfo snapshot in new DirectoryInfo(snapshots).GetFiles("*.json"))
+                    {
+                        if (snapshot.Name.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase) || snapshot.Name.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase)) continue;
+                        AddPreviewReferences(File.ReadAllText(snapshot.FullName), animationsDir, found);
+                    }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            return found;
+        }
+
         static object Clean(CleanupPlan plan)
         {
             DateTime now = DateTime.UtcNow;
@@ -149,9 +179,7 @@ namespace StudioRaming.WarudoAgentBridge
                     try
                     {
                         string text = File.ReadAllText(scene.FullName);
-                        if (wantPreviews)
-                            foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(text))
-                                plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
+                        if (wantPreviews) AddPreviewReferences(text, plan.AnimationsDir, plan.Protected);
                         if (remaining.Count > 0)
                             remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
                     }
@@ -182,9 +210,7 @@ namespace StudioRaming.WarudoAgentBridge
                         {
                             if (snapshot.Name.EndsWith(".meta.json", StringComparison.OrdinalIgnoreCase) || snapshot.Name.EndsWith(".plugin.json", StringComparison.OrdinalIgnoreCase)) continue;
                             string text = File.ReadAllText(snapshot.FullName);
-                            if (wantPreviews)
-                                foreach (System.Text.RegularExpressions.Match match in PosePreviewReference.Matches(text))
-                                    plan.Protected.Add(SamePath(Path.Combine(plan.AnimationsDir, match.Value)));
+                            if (wantPreviews) AddPreviewReferences(text, plan.AnimationsDir, plan.Protected);
                             remaining.RemoveWhere(id => text.IndexOf(id.ToString(), StringComparison.OrdinalIgnoreCase) >= 0);
                             if (!OrphansPending() && !PreviewsPending()) break;
                         }

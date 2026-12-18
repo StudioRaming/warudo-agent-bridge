@@ -166,13 +166,15 @@ namespace StudioRaming.WarudoAgentBridge
                     }
                     poses.Remove(c.Id);
                     SavePoseState();
+                    int keptFiles = 0;
                     if (restore != null)
                     {
                         await UniTask.Yield();
-                        DeletePoseFile(state.AppliedFile);
-                        foreach (string slot in PoseSlotFiles(c.Id)) DeletePoseFile(slot);
+                        PoseFileCleanup cleanup = await DeleteUnreferencedPoseFiles(new[] { state.AppliedFile }.Concat(PoseSlotFiles(c.Id)));
+                        keptFiles = cleanup.Kept;
+                        if (cleanup.Kept > 0) note = (note == null ? "" : note + " ") + cleanup.Kept + " pose clip file(s) were kept because " + cleanup.Why + "; maintenance_cleanup removes them once nothing names them.";
                     }
-                    return new { character = c.Name, cleared = true, restoredIdle = restore, note };
+                    return new { character = c.Name, cleared = true, restoredIdle = restore, keptFiles, note };
                 }
                 case "character.pose.save": return PoseSave(c, p, state);
             }
@@ -352,7 +354,7 @@ namespace StudioRaming.WarudoAgentBridge
             c.SetDataInput("DefaultIdleAnimation", uri, true);
             await UniTask.Yield();
             // A preview from before the two slots (0.2.0 and earlier) is no longer needed.
-            if (previousFile != null && !slots.Contains(previousFile, StringComparer.OrdinalIgnoreCase)) DeletePoseFile(previousFile);
+            if (previousFile != null && !slots.Contains(previousFile, StringComparer.OrdinalIgnoreCase)) await DeleteUnreferencedPoseFiles(new[] { previousFile });
             PoseShown shown = await WaitPoseShown(c, uri, pose.muscles, 3f);
             string problem = shown.ReplacedBy != null
                 ? "The idle animation was switched to " + shown.ReplacedBy + " while the pose was loading, so the character is not showing it; set the pose again. "
@@ -803,6 +805,26 @@ namespace StudioRaming.WarudoAgentBridge
             for (int i = 0; i < HumanTrait.MuscleCount; i++) builder.AddMuscleCurve(times, i, new[] { pose.muscles[i], pose.muscles[i] });
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             builder.ExportAsset(file);
+        }
+
+        struct PoseFileCleanup { public int Kept; public string Why; }
+
+        // Deletes preview files that no saved scene or bridge snapshot names (the check Maintenance.cs makes before it
+        // deletes one: a scene saved or a snapshot taken while a pose was the idle still points at its clip). Files
+        // that are named, or that could not be checked, stay for maintenance_cleanup.
+        async UniTask<PoseFileCleanup> DeleteUnreferencedPoseFiles(IEnumerable<string> files)
+        {
+            string[] list = files.Where(f => !string.IsNullOrEmpty(f) && (File.Exists(f) || File.Exists(f + ".bundle"))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            string bridgeRoot = root, scenes = Context.PersistentDataManager.GetFullPath("Scenes"), animations = Context.PersistentDataManager.GetFullPath("CharacterAnimations");
+            HashSet<string> referenced = await UniTask.RunOnThreadPool(() => ReferencedPreviewFiles(bridgeRoot, scenes, animations));
+            if (referenced == null) return new PoseFileCleanup { Kept = list.Length, Why = "a saved scene or snapshot could not be read" };
+            var result = new PoseFileCleanup { Why = "a saved scene or snapshot still names them" };
+            foreach (string file in list)
+            {
+                if (referenced.Contains(SamePath(file))) result.Kept++;
+                else DeletePoseFile(file);
+            }
+            return result;
         }
 
         static void DeletePoseFile(string file)
