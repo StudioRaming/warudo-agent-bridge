@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { bundleRuntime } from '../src/runtime-bundle.mjs';
+import { removeTemp } from './helpers/temp.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -29,7 +30,7 @@ test('every bundled source file starts with a #line directive naming it and its 
   const z = lines.indexOf('// ---- Zeta.cs ----');
   assert.equal(lines[z + 1], '#line 3 "Zeta.cs"');
   assert.equal(lines[z + 2], 'namespace Bridge');
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeTemp(dir);
 });
 
 test('no code comes before the first #line directive', () => {
@@ -40,7 +41,7 @@ test('no code comes before the first #line directive', () => {
   for (const line of lines.slice(0, first)) {
     assert.ok(line === '' || line.startsWith('//') || /^using\s+[A-Za-z0-9_.]+;$/.test(line), `unexpected line before #line: ${line}`);
   }
-  fs.rmSync(dir, { recursive: true, force: true });
+  removeTemp(dir);
 });
 
 test('the real runtime: one #line per source file, each pointing at that file\'s namespace line', () => {

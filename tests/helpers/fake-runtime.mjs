@@ -18,7 +18,17 @@ export async function startFakeRuntime({ protocol = 2, handler = () => ({}), cla
   const writeAtomic = async (file, body) => {
     const temp = `${file}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(temp, body);
-    await fs.rename(temp, file);
+    // Windows refuses a rename over a file a reader has open (EPERM/EBUSY), so retry briefly instead of
+    // failing the test on a reader that holds the file for a few ms.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await fs.rename(temp, file);
+        return;
+      } catch (error) {
+        if (!['EPERM', 'EBUSY', 'EACCES'].includes(error.code) || attempt >= 20) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
   };
   const writeState = async (overrides = {}) => {
     Object.assign(state, overrides);

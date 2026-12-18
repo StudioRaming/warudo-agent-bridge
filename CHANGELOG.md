@@ -53,9 +53,11 @@
 - Plugin patches are not covered by scene snapshots, so the reply carries `restore: { pluginId, fields }` (pass it back to `warudo_plugin_patch`) and the before values are also written to `runtime/snapshots/<requestId>.plugin.json` (reply key `restoreRecord`; fields that cannot be restored are listed in the top-level `unrestorable`). `restore` is exactly a valid `warudo_plugin_patch` input and carries `allowUnrestorable: true` when a restored field holds a string the reply cannot show. After an UNKNOWN or INTERRUPTED outcome the error carries `restoreRecord` for that request. A failed save keeps `ok` but adds `warning: PERSIST_FAILED`, and an asset-typed field without an open scene fails with `NO_SCENE`.
 - `warudo_trigger_invoke` also presses plugin trigger buttons (`pluginId`).
 - The runtime reports the `plugin-settings` feature, so a newer MCP server can tell whether the installed runtime has these operations.
+
+## Unreleased (October hardening line, merged onto 0.3.0)
+
 ### Added
 - `warudo_object_magica` (`object.magica`): read-only MagicaCloth2 state under an object (settings, root bones, process status, team, end-bone pose) for comparing a BoneCloth that does not move with one that does.
-### Added
 - `install` records where it installed from (`source`: git commit, dirty state or npm package) plus `appHash` and `runtimeHash` in `install-receipt.json`, and warns when it installs uncommitted changes.
 - `doctor` shows the install source, checks that the installed app still matches the receipt (`app matches receipt`), and starts the installed MCP server to verify tools/list under 2026-07-28 (`ttlMs`, `cacheScope`) and a 2025-06-18 initialize (`mcp self-test`, 10 s limit, `WARUDO_AGENT_BRIDGE_SELF_TEST_TIMEOUT_MS` to change it). An installed app that clients would reject is now a `FAIL` instead of all `OK`.
 
