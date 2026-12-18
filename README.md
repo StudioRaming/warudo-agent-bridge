@@ -36,7 +36,7 @@ ChatGPT and Claude can normally **only chat in text**. They cannot click buttons
 
 **MCP** (Model Context Protocol) is a **common spec for giving tools to AI**. Think of USB. The spec is the same everywhere, so it plugs into any AI app.
 
-**WARUDO Agent Bridge** is a set of MCP tools for WARUDO. Once installed, the AI gets 90 tools: "move camera", "change expression", "set pose", "take photo" and more.
+**WARUDO Agent Bridge** is a set of MCP tools for WARUDO. Once installed, the AI gets 91 tools: "move camera", "change expression", "set pose", "take photo" and more.
 
 ```
 you (ask in chat)
@@ -142,7 +142,7 @@ Poses work by saying which way to aim body parts. The bridge prevents impossible
 | "Change this node value in the blueprint." | `warudo_blueprint_get` → `warudo_node_patch` |
 | "Click the Apply button in WARUDO's panel while I keep working in another window." | `warudo_ui_list` → `warudo_ui_click` |
 
-All 90 tools are in [docs/TOOLS.md](docs/TOOLS.md).
+All 91 tools are in [docs/TOOLS.md](docs/TOOLS.md).
 
 **Tips for good requests**
 
@@ -230,7 +230,7 @@ The installer already registered apps it found. Below is **how to verify** and *
 - If the install result did not show `claude-desktop`: run the app once, then run this in PowerShell:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
 ```
 
 ### Claude Code
@@ -247,7 +247,7 @@ npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desk
 - If the install did not show `codex`:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients codex
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients codex
 ```
 
 ### ChatGPT
@@ -281,7 +281,7 @@ Cursor auto-registers to `%USERPROFILE%\.cursor\mcp.json`. Other MCP apps: see [
 - **Save important scenes first.** Or ask "make a snapshot of the current state first". The bridge also saves a recovery snapshot before opening scenes, restoring snapshots, or deleting assets. It keeps old files when overwriting saved scenes.
 - **Be careful during streaming.** Changes the AI makes show up in WARUDO right away. Do a test run before a real stream.
 - **Only one AI can change WARUDO at a time.** A second AI gets a "busy" reply instead of fighting over the scene.
-- **Results are honest.** If WARUDO closes mid-operation, you get "not run" or "check state". Changes with uncertain results do not auto-retry.
+- **Results are honest.** If WARUDO closes mid-operation, you get "not run" or "check state". A change with an uncertain result is sent again only when repeating it gives the same result, such as setting a value; a change that could happen twice, such as adding an asset or pressing a key, is not.
 - **Unity script calls are off by default.** Only methods you allow in the config file can be called.
 
 ## FAQ
@@ -316,18 +316,19 @@ Run the install command from [Step 2](#step-2-paste-the-install-command) again. 
 | --- | --- |
 | AI says "bridge is down" or "cannot connect" | Start WARUDO, wait 30 seconds, then ask again. If it still fails, run `doctor` below. |
 | AI app does not show tools | Fully close the AI app (including system tray), reopen, and open a **new chat**. If the install result did not show the app name, run the command from [Connect to an AI app](#connect-to-an-ai-app). |
-| `The term 'npx' is not recognized ...` (or `'node'`) | If you just installed Node.js, close PowerShell and open a new window, then try again. |
-| `runtime: warudo-not-found` | Steam library is in a different location. Tell the installer where `Warudo.exe` is: `npx --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
+| `The term 'npx.cmd' is not recognized ...` (or `'node'`) | If you just installed Node.js, close PowerShell and open a new window, then try again. |
+| `File ...npx.ps1 cannot be loaded because running scripts is disabled on this system` | PowerShell blocks `npx` under its default settings. Type `npx.cmd` instead of `npx` (the commands in this guide already do). |
+| `runtime: warudo-not-found` | Steam library is in a different location. Tell the installer where `Warudo.exe` is: `npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
 | `runtime: NOT installed yet` | The installer found many old-version files and did not replace them while WARUDO is running. Close WARUDO and run install again. |
 | Codex capture times out | Run install again to add `tool_timeout_sec = 180` to the config. |
 
 To check everything at once:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest doctor
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest doctor
 ```
 
-Any line that says `FAIL` is the problem (`INFO` lines are only information). If you still cannot fix it, copy that output and open an [issue](https://github.com/StudioRaming/warudo-agent-bridge/issues).
+Any line that says `FAIL` is the problem (`INFO` lines are only information). `doctor` also starts the installed MCP server for a moment (`mcp self-test`) and checks that its tool list is one an AI app accepts, and `app matches receipt` flags installed files that were changed or copied by hand after install. If you still cannot fix it, copy that output and open an [issue](https://github.com/StudioRaming/warudo-agent-bridge/issues).
 
 ## Advanced
 
@@ -362,7 +363,7 @@ AI client ──stdio──> MCP server (Node) ──files──> runtime inside
 
 - **No network.** Requests and replies are files in your user folder. Nothing listens on a port.
 - **One writer at a time.** Tools that change WARUDO need a short write lease. The MCP server takes it for you; a second agent gets a clear "busy" reply instead of fighting over the scene.
-- **Honest results.** A request is claimed before it runs. If WARUDO closes or reloads the bridge, the reply says `NOT_EXECUTED` (safe to send again) or `UNKNOWN` (check state). Reads and absolute-value writes retry once across a reload on their own.
+- **Honest results.** A request is claimed before it runs. If WARUDO closes or reloads the bridge, the reply says `NOT_EXECUTED` (safe to send again), or `UNKNOWN` or `INTERRUPTED` (it may have run: check state). Reads and absolute-value writes retry once across a reload on their own.
 - **Undo paths.** Opening a scene, restoring a snapshot, and deleting an asset save a recovery snapshot first. Overwriting a saved scene keeps the old file.
 
 ### Character pose
@@ -376,7 +377,7 @@ Pose tools use Unity humanoid terms, so they fit any humanoid avatar or VRM.
 - `warudo_character_shot` takes a picture of the character from an orbit around it (named views relative to its facing, framings from full body to face, one contact sheet of up to 6), with a temporary camera that copies the main camera's rendering, so the user's camera never moves. Every view reports where the character is in the frame, how much of the frame it covers and how much of it is hidden behind something else. A Character asset in the scene never gives "no character": the error says whether it is not loaded, disabled or has nothing to render. Use it instead of `warudo_camera_capture` for any picture of the character.
 - `warudo_render_pass` draws flat diagnostic passes (parts, albedo, texture, alpha, normals, depth, uv, lighting, overlap) of the live renderers from several viewpoints in one labeled image, with a legend of every material slot: renderer path, slot, material, shader, cutout mode, the texture it really uses (a plugin recolor in a MaterialPropertyBlock wins over the material), tiling and camera-frame bounds. Nothing in WARUDO changes. `passes x views` is at most 12 panels; `texture` needs `textureProperty`.
 - `warudo_render_isolate` shows the real look of chosen renderers (`objectIds` from `warudo_hierarchy_list`, or `include` path substrings): `highlight` keeps the frame and dims everything else, `only` shows just them on a neutral, checker or transparent background. It returns each part's screen bounds, visible share and mean sRGB color. A temporary camera copies the main camera; the chosen renderers move to an unused layer for a few synchronous renders and are restored in the same call.
-- `warudo_character_pose_save` writes the pose as a Unity humanoid `.anim`, into WARUDO's own animation list or to any folder (for example a Unity project).
+- `warudo_character_pose_save` writes the pose as a Unity humanoid `.anim`, into WARUDO's own animation list or to any folder on a local drive (for example a Unity project).
 - `warudo_character_pose_clear` puts the previous idle animation back.
 
 ### Virtual pointer (no focus needed)
@@ -426,21 +427,29 @@ Screenshots are for agents, so each tool makes one kind of information easy to t
 
 The same operations are available without an AI client:
 
-```bash
-npx @studioraming/warudo-agent-bridge status
-npx @studioraming/warudo-agent-bridge call scene.get
-npx @studioraming/warudo-agent-bridge tools
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge status
+npx.cmd @studioraming/warudo-agent-bridge call scene.get
+npx.cmd @studioraming/warudo-agent-bridge tools
 ```
 
 After install, `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd` is a shortcut to the same CLI.
 
-### Uninstall
+Calls that change WARUDO need the write lease. Take it first and give it back when you are done, all under one owner name of your choice, so two terminals never share a lease (`zoom.json` holds `{"fieldOfView": 30}`):
 
 ```bash
-npx @studioraming/warudo-agent-bridge uninstall
+npx @studioraming/warudo-agent-bridge lease acquire 60 --owner my-task
+npx @studioraming/warudo-agent-bridge call camera.zoom --params-file zoom.json --owner my-task
+npx @studioraming/warudo-agent-bridge lease release --owner my-task
 ```
 
-This removes the runtime from WARUDO's Playground (restart WARUDO to unload it) and the MCP entries from the clients, with backups. Add `--purge` to also delete `%USERPROFILE%\.warudo-agent-bridge` except its `backups` folder.
+### Uninstall
+
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge uninstall
+```
+
+This removes the runtime from WARUDO's Playground (restart WARUDO to unload it) and the MCP entries from the clients, with backups. Add `--purge` to also delete `%USERPROFILE%\.warudo-agent-bridge` except its `backups` folder; it refuses a folder that has no `install-receipt.json`, `app/package.json` or `runtime/state.json`.
 
 ### Development
 

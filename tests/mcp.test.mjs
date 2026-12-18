@@ -79,6 +79,28 @@ test('every tool is well formed for strict MCP clients', async () => {
   assert.equal(result.tools.length, TOOLS.length);
 });
 
+// The runtime only checks the arguments it reads, so "pos" for "position" moved nothing and still came back with
+// before/after as if it had worked.
+test('misspelled and missing arguments are refused before the runtime sees the call', async () => {
+  for (const tool of TOOLS) {
+    const { properties = {}, required = [] } = tool.inputSchema;
+    assert.deepEqual(required.filter((key) => !Object.hasOwn(properties, key)), [], `${tool.name} requires an argument it does not define`);
+  }
+  const runtime = await startFakeRuntime({ handler: () => ({}) });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const typo = await call(server, 1, 'tools/call', { name: 'warudo_asset_transform', arguments: { assetId: 'a', pos: [0, 1, 0] } });
+    assert.equal(typo.result.isError, true);
+    assert.match(typo.result.content[0].text, /Unknown argument pos for warudo_asset_transform/);
+    const missing = await call(server, 2, 'tools/call', { name: 'warudo_camera_zoom', arguments: {} });
+    assert.equal(missing.result.isError, true);
+    assert.match(missing.result.content[0].text, /Missing required argument fieldOfView/);
+    assert.deepEqual(runtime.seen, []);
+  } finally {
+    await runtime.stop();
+  }
+});
+
 test('a write takes the free lease automatically and retries once', async () => {
   let leaseOwner = null;
   const runtime = await startFakeRuntime({
@@ -97,6 +119,30 @@ test('a write takes the free lease automatically and retries once', async () => 
     assert.equal(reply.result.isError, false);
     assert.deepEqual(JSON.parse(reply.result.content[0].text), { after: 35 });
     assert.deepEqual(runtime.seen.map((r) => r.operation), ['camera.zoom', 'lease.acquire', 'camera.zoom']);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('a set retried after an interrupted run says its before may already hold the new values', async () => {
+  let attempts = 0;
+  const runtime = await startFakeRuntime({
+    handler: (op, params) => {
+      if (op !== 'asset.patch') return {};
+      attempts += 1;
+      // The first run applied the change, then the bridge reloaded before it could answer.
+      if (attempts === 1) throw new Error('INTERRUPTED: the bridge reloaded while the request was running.');
+      return { before: params.fields, after: params.fields };
+    },
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const reply = await call(server, 1, 'tools/call', { name: 'warudo_asset_patch', arguments: { assetId: '0d7c3c52-3f5e-4a43-9d7e-3f2b4c1a9e10', fields: { Enabled: false } } });
+    assert.equal(reply.result.isError, false);
+    const data = JSON.parse(reply.result.content[0].text);
+    assert.equal(attempts, 2, 'asset.patch is an absolute-value write, so it is retried once');
+    assert.equal(data.retriedAfterUnknown, true);
+    assert.match(data.beforeNote, /before may show the new values/);
   } finally {
     await runtime.stop();
   }
@@ -122,7 +168,7 @@ test('a lease held by another agent is surfaced, not overridden', async () => {
   }
 });
 
-test('plugin settings tools: reads need no lease, a patch takes it and is idempotent, ids are required', async () => {
+test('plugin settings tools: reads need no lease, a patch takes it, ids are required', async () => {
   const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
   assert.equal(byName.warudo_plugin_list.needsLease, false);
   assert.equal(byName.warudo_plugin_fields.needsLease, false);
@@ -153,6 +199,35 @@ test('plugin settings tools: reads need no lease, a patch takes it and is idempo
     assert.equal(patched.result.isError, false);
     assert.deepEqual(JSON.parse(patched.result.content[0].text).after, { Enabled: false });
     assert.deepEqual(runtime.seen.slice(2).map((r) => r.operation), ['plugin.patch', 'lease.acquire', 'plugin.patch']);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('plugin patch: a failed save keeps the result ok and the warning and restore reach the agent', async () => {
+  const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
+  assert.match(byName.warudo_plugin_patch.description, /restore/);
+  assert.match(byName.warudo_plugin_patch.description, /NOT restored by scene snapshots/);
+  assert.match(byName.warudo_plugin_patch.description, /top-level unrestorable key/);
+  assert.equal(byName.warudo_plugin_patch.inputSchema.properties.allowUnrestorable.type, 'boolean');
+  assert.match(byName.warudo_plugin_patch.description, /UNRESTORABLE/);
+  assert.match(byName.warudo_plugin_patch.description, /restore is omitted/);
+  assert.match(byName.warudo_plugin_patch.description, /never take the newest record/);
+  const warning = 'PERSIST_FAILED: live value changed but not saved; it reverts on restart';
+  const runtime = await startFakeRuntime({
+    handler: (op, params) => (op === 'plugin.patch'
+      ? { before: { Enabled: true }, after: params.fields, persisted: false, persistError: 'disk full', warning, restore: { pluginId: params.pluginId, fields: { Enabled: true } }, restoreRecord: 'runtime/snapshots/abc.plugin.json', unrestorable: ['Token'] }
+      : { leaseOwner: 'agent-a' }),
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const patched = await call(server, 1, 'tools/call', { name: 'warudo_plugin_patch', arguments: { pluginId: 'Warudo.NiloToon', fields: { Enabled: false } } });
+    assert.equal(patched.result.isError, false);
+    const data = JSON.parse(patched.result.content[0].text);
+    assert.equal(data.warning, warning);
+    assert.deepEqual(data.restore, { pluginId: 'Warudo.NiloToon', fields: { Enabled: true } });
+    assert.equal(data.restoreRecord, 'runtime/snapshots/abc.plugin.json');
+    assert.deepEqual(data.unrestorable, ['Token']);
   } finally {
     await runtime.stop();
   }
@@ -220,7 +295,8 @@ test('the stdio entry point speaks JSON-RPC lines', async () => {
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25' } })}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'warudo_status', arguments: {} } })}\n`);
-    const deadline = Date.now() + 5000;
+    // A cold node start on a loaded PC took 4-6 s here; the loop ends as soon as the replies arrive.
+    const deadline = Date.now() + 20_000;
     while (lines.length < 2 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(lines.length, 2, 'the notification must not produce output');
     assert.equal(lines[0].result.protocolVersion, '2025-11-25');
@@ -231,5 +307,114 @@ test('the stdio entry point speaks JSON-RPC lines', async () => {
   } finally {
     child.kill();
     await runtime.stop();
+  }
+});
+
+test('warudo_object_magica is a read-only tool that needs objectId and no lease', async () => {
+  const tool = TOOLS.find((t) => t.name === 'warudo_object_magica');
+  assert.equal(tool.operation, 'object.magica');
+  assert.equal(tool.needsLease, false);
+  const runtime = await startFakeRuntime({ handler: (op, params) => ({ clothCount: 0, objectId: params.objectId }) });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const listed = (await call(server, 1, 'tools/list', {})).result.tools.find((t) => t.name === 'warudo_object_magica');
+    assert.deepEqual(listed.inputSchema.required, ['objectId']);
+    assert.equal(listed.annotations.readOnlyHint, true);
+    const reply = await call(server, 2, 'tools/call', { name: 'warudo_object_magica', arguments: { objectId: 42 } });
+    assert.equal(reply.result.isError, false);
+    assert.deepEqual(JSON.parse(reply.result.content[0].text), { clothCount: 0, objectId: 42 });
+    assert.deepEqual(runtime.seen.map((r) => [r.operation, r.params.objectId]), [['object.magica', 42]]);
+  } finally {
+    await runtime.stop();
+  }
+});
+
+test('a server that took the lease gives it back when its client closes stdin', async () => {
+  let lease = null;
+  const runtime = await startFakeRuntime({
+    handler: (op, params, owner) => {
+      if (op === 'lease.acquire') { lease = owner; return { leaseOwner: lease }; }
+      if (op === 'lease.release') { if (lease === owner) lease = null; return { leaseOwner: lease }; }
+      if (op === 'camera.zoom') {
+        if (lease !== owner) throw new Error('LEASE_REQUIRED: acquire the write lease first.');
+        return { after: params.fieldOfView };
+      }
+      return {};
+    },
+  });
+  const bin = fileURLToPath(new URL('../bin/warudo-agent-bridge.mjs', import.meta.url));
+  const child = spawn(process.execPath, [bin, 'mcp', '--home', runtime.home], { stdio: ['pipe', 'pipe', 'inherit'] });
+  try {
+    let output = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'warudo_camera_zoom', arguments: { fieldOfView: 35 } } })}\n`);
+    // A cold node start on a loaded PC took 4-6 s here; the loop ends as soon as the replies arrive.
+    const deadline = Date.now() + 20_000;
+    while (!output.includes('\n') && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(JSON.parse(output.split('\n')[0]).result.isError, false);
+    assert.notEqual(lease, null);
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    child.stdin.end();
+    assert.equal(await exited, 0);
+    // Before the fix the lease stayed with the closed server until it expired, so a restarted server got LEASE_BUSY.
+    assert.deepEqual(runtime.seen.map((r) => r.operation), ['camera.zoom', 'lease.acquire', 'camera.zoom', 'lease.release']);
+    assert.equal(lease, null);
+  } finally {
+    child.kill();
+    await runtime.stop();
+  }
+});
+
+test('a plugin patch interrupted by a reload is not retried, so before still holds the original value', async () => {
+  const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
+  assert.equal(byName.warudo_plugin_patch.kind, 'write');
+  assert.equal(byName.warudo_plugin_patch.annotations.idempotentHint, false);
+  const runtime = await startFakeRuntime({
+    handler: (op) => {
+      if (op === 'plugin.patch') throw new Error('INTERRUPTED: the bridge reloaded while the request was running.');
+      return {};
+    },
+  });
+  try {
+    const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 3000 });
+    const reply = await call(server, 1, 'tools/call', { name: 'warudo_plugin_patch', arguments: { pluginId: 'Warudo.NiloToon', fields: { Enabled: false } } });
+    assert.equal(reply.result.isError, true);
+    const payload = JSON.parse(reply.result.content[0].text);
+    const sent = runtime.seen.find((r) => r.operation === 'plugin.patch');
+    assert.equal(payload.restoreRecord, `runtime/snapshots/${sent.requestId.replace(/-/g, '')}.plugin.json`, 'the error names the record of the request that was lost');
+    assert.equal(runtime.seen.filter((r) => r.operation === 'plugin.patch').length, 1, 'plugin settings are saved to disk, so a second run would report the changed value as before');
+  } finally {
+    await runtime.stop();
+  }
+});
+
+// README: "Changes with uncertain results do not auto-retry. Reads and absolute-value writes retry once across a reload."
+// The server decides this from the tool kind (IDEMPOTENT_KINDS), so it is checked through createServer, not request().
+test('after an INTERRUPTED answer a set tool is sent again and a write tool is not', async () => {
+  for (const [name, args, retried] of [['warudo_camera_zoom', { fieldOfView: 35 }, true], ['warudo_asset_add', { typeId: 'x' }, false]]) {
+    const runtime = await startFakeRuntime({ respond: false, handler: (op) => ({ done: op }) });
+    runtime.control.interruptOnReload = true;
+    try {
+      setTimeout(async () => {
+        await runtime.writeState({ sessionId: `reloaded-${name}` });
+        runtime.control.respond = true;
+      }, 300);
+      const server = createServer({ home: runtime.home, owner: 'agent-a', timeoutMs: 10_000 });
+      const reply = await call(server, 1, 'tools/call', { name, arguments: args });
+      const payload = JSON.parse(reply.result.content[0].text);
+      if (retried) {
+        assert.equal(reply.result.isError, false, name);
+        assert.deepEqual(payload, { done: 'camera.zoom' });
+        assert.deepEqual(runtime.seen.map((r) => r.operation), ['camera.zoom', 'camera.zoom']);
+      } else {
+        assert.equal(reply.result.isError, true, name);
+        assert.equal(payload.code, 'INTERRUPTED');
+        assert.equal(payload.retrySafe, false);
+        assert.deepEqual(runtime.seen.map((r) => r.operation), ['asset.add'], 'a change with an uncertain result is not repeated');
+      }
+    } finally {
+      await runtime.stop();
+    }
   }
 });

@@ -40,7 +40,7 @@ ChatGPT나 Claude 같은 AI는 원래 **글로 대화만** 할 수 있습니다.
 같으니 어떤 AI 앱에든 꽂아 쓸 수 있습니다.
 
 **WARUDO Agent Bridge**는 WARUDO용 MCP 도구 모음입니다. 설치하면 AI가 "카메라 옮기기", "표정 바꾸기",
-"포즈 잡기", "사진 찍기" 같은 도구 66개를 쓸 수 있게 됩니다.
+"포즈 잡기", "사진 찍기" 같은 도구 91개를 쓸 수 있게 됩니다.
 
 ```
 나 (채팅으로 부탁)
@@ -152,7 +152,7 @@ AI에게 보낸 말과 그 결과입니다. 사진은 각 부탁에 맞는 도�
 | "씬 목록 보여 주고 어제 쓰던 씬 열어 줘." | `warudo_scene_list` → `warudo_scene_open` |
 | "블루프린트에서 이 노드 값 바꿔 줘." | `warudo_blueprint_get` → `warudo_node_patch` |
 
-전체 도구 66개는 [docs/TOOLS.md](docs/TOOLS.md)에 있습니다.
+전체 도구 91개는 [docs/TOOLS.md](docs/TOOLS.md)에 있습니다.
 
 **부탁 잘하는 요령**
 
@@ -248,7 +248,7 @@ Open a new agent session and ask it to call warudo_status. Check anything odd wi
 - 설치 결과에 `claude-desktop`이 없었다면: 앱을 한 번 실행한 뒤 PowerShell에서 아래를 실행하세요.
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
 ```
 
 ### Claude Code
@@ -266,7 +266,7 @@ npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desk
 - 설치 결과에 `codex`가 없었다면:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients codex
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients codex
 ```
 
 ### ChatGPT
@@ -306,8 +306,8 @@ Cursor는 `%USERPROFILE%\.cursor\mcp.json`에 자동 등록됩니다. 다른 MCP
   복원, 에셋 삭제 전에는 복구용 스냅샷을 자동으로 남기고, 저장된 씬을 덮어쓸 때는 이전 파일을 남깁니다.
 - **방송 중에는 조심하세요.** AI가 바꾼 것은 WARUDO 화면에 바로 나옵니다. 방송 전에 리허설로 써 보세요.
 - **한 번에 한 AI만 WARUDO를 바꿀 수 있습니다.** 두 번째 AI는 씬을 두고 다투는 대신 "사용 중"이라는 답을 받습니다.
-- **결과를 부풀리지 않습니다.** 도중에 WARUDO가 꺼지면 "실행 안 됨" 또는 "확인 필요"로 알려 주고, 결과가
-  불확실한 변경은 저절로 다시 보내지 않습니다.
+- **결과를 부풀리지 않습니다.** 도중에 WARUDO가 꺼지면 "실행 안 됨" 또는 "확인 필요"로 알려 줍니다. 결과가
+  불확실한 변경은 값을 정해 넣는 것처럼 다시 해도 결과가 같을 때만 다시 보내고, 에셋 추가나 키 입력처럼 두 번 일어날 수 있는 변경은 다시 보내지 않습니다.
 - **유니티 스크립트 함수 호출은 기본으로 꺼져 있습니다.** 설정 파일에서 허락한 것만 부를 수 있습니다.
 
 ## 자주 묻는 질문
@@ -343,18 +343,19 @@ Cursor는 `%USERPROFILE%\.cursor\mcp.json`에 자동 등록됩니다. 다른 MCP
 | --- | --- |
 | AI가 "브릿지가 꺼져 있다", "연결할 수 없다"고 함 | WARUDO를 켜고 30초 기다린 뒤 다시 부탁하세요. 그래도 안 되면 아래 `doctor`를 실행해 보세요. |
 | AI 앱에 도구가 안 보임 | AI 앱을 트레이 아이콘까지 완전히 종료한 뒤 다시 켜고, **새 대화**를 여세요. 설치 결과에 그 앱 이름이 없었다면 [AI 앱에 연결하기](#ai-앱에-연결하기)의 명령을 실행하세요. |
-| `'npx' 용어가 ... 인식되지 않습니다` (또는 `'node'`) | Node.js를 설치한 직후라면 PowerShell 창을 닫고 새로 연 다음 다시 실행하세요. |
-| `runtime: warudo-not-found` | Steam 라이브러리가 다른 곳에 있는 경우입니다. `Warudo.exe`가 있는 폴더를 알려 주세요: `npx --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
+| `'npx.cmd' 용어가 ... 인식되지 않습니다` (또는 `'node'`) | Node.js를 설치한 직후라면 PowerShell 창을 닫고 새로 연 다음 다시 실행하세요. |
+| `이 시스템에서 스크립트를 실행할 수 없으므로 ... npx.ps1 파일을 로드할 수 없습니다` | PowerShell이 기본 설정에서 `npx`를 막은 경우입니다. `npx` 대신 `npx.cmd`를 입력하세요(이 안내의 명령은 이미 그렇게 되어 있습니다). |
+| `runtime: warudo-not-found` | Steam 라이브러리가 다른 곳에 있는 경우입니다. `Warudo.exe`가 있는 폴더를 알려 주세요: `npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
 | `runtime: NOT installed yet` | 옛 버전 파일이 많아서 WARUDO가 켜진 채로는 바꾸지 않은 것입니다. WARUDO를 끄고 설치를 한 번 더 실행하세요. |
 | Codex에서 캡처 도중 시간 초과 | 설치를 한 번 더 실행하면 `tool_timeout_sec = 180`이 들어갑니다. |
 
 상태를 한 번에 점검하려면:
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest doctor
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest doctor
 ```
 
-`FAIL`인 줄이 원인입니다(`INFO` 줄은 참고용 정보라 문제가 아닙니다). 해결이 안 되면 그 결과를 붙여서
+`FAIL`인 줄이 원인입니다(`INFO` 줄은 참고용 정보라 문제가 아닙니다). `doctor`는 설치된 MCP 서버를 잠깐 실행해 도구 목록을 AI 앱이 받아들이는 형식인지 확인하고(`mcp self-test`), 설치 뒤 손으로 바꾸거나 복사한 파일이 있으면 `app matches receipt`로 알려 줍니다. 해결이 안 되면 그 결과를 붙여서
 [이슈](https://github.com/StudioRaming/warudo-agent-bridge/issues)로 남겨 주세요.
 
 ## 더 알아보기 (고급)
@@ -392,7 +393,7 @@ AI 클라이언트 ──stdio──> MCP 서버 (Node) ──파일──> WARU
 - **쓰기는 한 번에 한 에이전트.** WARUDO를 바꾸는 도구는 짧은 쓰기 잠금(lease)이 필요합니다. MCP 서버가
   알아서 잡고, 두 번째 에이전트는 씬을 두고 다투는 대신 "사용 중"이라는 답을 받습니다.
 - **결과를 부풀리지 않습니다.** 요청은 실행 전에 접수 표시를 합니다. 도중에 WARUDO가 꺼지거나 브릿지가
-  다시 로드되면 `NOT_EXECUTED`(다시 보내도 안전) 또는 `UNKNOWN`(상태를 다시 읽어 확인)으로 답합니다.
+  다시 로드되면 `NOT_EXECUTED`(다시 보내도 안전), 또는 `UNKNOWN`이나 `INTERRUPTED`(실행됐을 수 있으니 상태를 다시 읽어 확인)로 답합니다.
   읽기와 절댓값 쓰기는 재로드를 넘어 한 번 자동으로 재시도합니다.
 - **되돌릴 길을 남깁니다.** 씬 열기, 스냅샷 복원, 에셋 삭제 전에는 복구용 스냅샷을 저장하고,
   저장된 씬을 덮어쓸 때는 이전 파일을 남깁니다.
@@ -427,7 +428,7 @@ AI 클라이언트 ──stdio──> MCP 서버 (Node) ──파일──> WARU
   평균 sRGB 색을 돌려줍니다. 메인 카메라를 따라 하는 임시 카메라를 쓰고, 고른 렌더러는 동기 렌더 몇
   번 동안 안 쓰는 레이어로 옮겨졌다가 같은 호출 안에서 원래대로 돌아옵니다.
 - `warudo_character_pose_save`는 포즈를 Unity 휴머노이드 `.anim`으로 저장합니다. WARUDO 애니메이션
-  목록에 넣거나 원하는 폴더(예: 유니티 프로젝트)에 씁니다.
+  목록에 넣거나 로컬 드라이브의 원하는 폴더(예: 유니티 프로젝트)에 씁니다.
 - `warudo_character_pose_clear`는 원래 대기 애니메이션으로 돌려 놓습니다.
 
 ### 가상 포인터 (포커스 필요 없음)
@@ -513,22 +514,30 @@ bool virtualInput = module?.inputOverride != null; // treat as focused: do not r
 
 AI 클라이언트 없이도 같은 기능을 쓸 수 있습니다.
 
-```bash
-npx @studioraming/warudo-agent-bridge status
-npx @studioraming/warudo-agent-bridge call scene.get
-npx @studioraming/warudo-agent-bridge tools
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge status
+npx.cmd @studioraming/warudo-agent-bridge call scene.get
+npx.cmd @studioraming/warudo-agent-bridge tools
 ```
 
 설치 후에는 `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd`가 같은 명령줄의 바로가기입니다.
 
-### 제거
+WARUDO를 바꾸는 호출에는 쓰기 lease가 필요합니다. 먼저 받고, 끝나면 돌려주세요. 세 명령 모두 직접 정한 같은 owner 이름을 붙이면 두 터미널이 lease를 나눠 쓰는 일이 없습니다(`zoom.json` 내용은 `{"fieldOfView": 30}`).
 
 ```bash
-npx @studioraming/warudo-agent-bridge uninstall
+npx @studioraming/warudo-agent-bridge lease acquire 60 --owner my-task
+npx @studioraming/warudo-agent-bridge call camera.zoom --params-file zoom.json --owner my-task
+npx @studioraming/warudo-agent-bridge lease release --owner my-task
+```
+
+### 제거
+
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge uninstall
 ```
 
 WARUDO Playground에서 런타임을 빼고(완전히 내리려면 WARUDO 재시작) 클라이언트의 MCP 항목을 백업과 함께
-지웁니다. `--purge`를 붙이면 `backups` 폴더만 남기고 `%USERPROFILE%\.warudo-agent-bridge`도 지웁니다.
+지웁니다. `--purge`를 붙이면 `backups` 폴더만 남기고 `%USERPROFILE%\.warudo-agent-bridge`도 지웁니다. `install-receipt.json`, `app/package.json`, `runtime/state.json`이 하나도 없는 폴더는 지우지 않습니다.
 
 ### 개발
 

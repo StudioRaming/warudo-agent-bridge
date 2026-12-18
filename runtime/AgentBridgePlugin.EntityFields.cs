@@ -119,7 +119,7 @@ namespace StudioRaming.WarudoAgentBridge
                 description = props.description,
                 hidden = props.hidden,
                 disabled = props.disabled || props.alwaysDisabled,
-                writable = safe && !props.alwaysDisabled,
+                writable = safe && !props.alwaysDisabled && !(path == "Source" && owner is Asset), // EntityPatch sends Source to warudo_asset_source
                 enumValues = type.IsEnum ? Enum.GetNames(type) : null,
                 value
             };
@@ -162,8 +162,12 @@ namespace StudioRaming.WarudoAgentBridge
             if (typeof(Asset).IsAssignableFrom(type))
             {
                 if (token == null || token.Type == JTokenType.Null || (token.Type == JTokenType.String && (string)token == "")) return null;
+                // A before value reads back as { id, name, type }; accept it so it can be passed straight back.
+                JObject described = token as JObject;
                 Guid id;
-                if (!Guid.TryParse((string)token, out id)) throw new ArgumentException("Asset reference must be an asset UUID (or empty to clear).");
+                if (!Guid.TryParse(described != null ? (string)described["id"] : (string)token, out id)) throw new ArgumentException("Asset reference must be an asset UUID (or empty to clear).");
+                // Plugins exist without a scene, but an asset reference resolves against the open one.
+                if (Context.OpenedScene == null) throw new InvalidOperationException("NO_SCENE: asset-typed fields need an open scene.");
                 Asset reference = Context.OpenedScene.GetAsset(id);
                 if (reference == null || !type.IsInstanceOfType(reference)) throw new ArgumentException("Asset reference does not exist or has the wrong type (" + type.Name + ").");
                 return reference;
@@ -173,7 +177,8 @@ namespace StudioRaming.WarudoAgentBridge
 
         // persist, when given, runs after a successful patch (plugin settings are saved the way WARUDO's Settings tab saves them).
         // A save failure is reported, not thrown: the live values are already applied and the caller needs the before/after.
-        object EntityPatch(Entity entity, JObject fields, object header, Action persist = null)
+        // beforeApply, when given, receives the before values (as read back, and raw by path) after validation and before any value changes; if it throws, nothing changed.
+        object EntityPatch(Entity entity, JObject fields, object header, Action persist = null, Action<JObject, IDictionary<string, object>> beforeApply = null)
         {
             if (fields == null || fields.Count == 0 || fields.Count > 40) throw new ArgumentException("fields must contain 1..40 entries.");
             var prepared = new List<KeyValuePair<string, object>>();
@@ -192,6 +197,7 @@ namespace StudioRaming.WarudoAgentBridge
                 beforeValues[path] = owner.GetDataInput(key);
                 before[path] = FieldValue(beforeValues[path]);
             }
+            beforeApply?.Invoke(before, beforeValues);
             var applied = new List<string>();
             try
             {
@@ -204,13 +210,27 @@ namespace StudioRaming.WarudoAgentBridge
             catch (Exception applyError)
             {
                 var rollbackFailures = new List<string>();
+                // The write that threw may have set its value before failing (say in BroadcastDataInput). Put it
+                // back too, and count it as a rollback failure only when the field still differs from before.
+                string failed = prepared[applied.Count].Key;
+                try { Apply(entity, failed, beforeValues[failed]); }
+                catch (Exception)
+                {
+                    string key;
+                    bool unchanged = false;
+                    try { unchanged = JToken.DeepEquals(FieldValue(OwnerOf(entity, failed, out key).GetDataInput(key)), before[failed]); }
+                    catch (Exception) { }
+                    if (!unchanged) rollbackFailures.Add(failed);
+                }
                 foreach (string path in applied)
                 {
                     try { Apply(entity, path, beforeValues[path]); }
                     catch (Exception) { rollbackFailures.Add(path); }
                 }
+                // No inner exception: the reply carries GetBaseException().Message, which would skip to applyError's
+                // message and drop the code and before= that the client needs.
                 throw new InvalidOperationException((rollbackFailures.Count == 0 ? "PATCH_FAILED: " : "PARTIAL_ROLLBACK: ") + applyError.GetBaseException().Message +
-                    " before=" + before.ToString(Formatting.None) + (rollbackFailures.Count == 0 ? "" : " rollbackFailures=" + string.Join(",", rollbackFailures)), applyError);
+                    " before=" + before.ToString(Formatting.None) + (rollbackFailures.Count == 0 ? "" : " rollbackFailures=" + string.Join(",", rollbackFailures)));
             }
             var after = new JObject();
             foreach (var item in prepared)
@@ -262,7 +282,8 @@ namespace StudioRaming.WarudoAgentBridge
                 header = DescribeNode(node);
             }
             TriggerPort port = entity.GetTriggerPort(key);
-            if (port == null) throw new ArgumentException("Unknown trigger '" + key + "'. List triggers with warudo_asset_fields, warudo_plugin_fields or warudo_node_fields.");
+            // Same rule as fields: what EntityFields does not list (always hidden) or looks like a credential is not reachable.
+            if (port == null || port.Properties.alwaysHidden || Sensitive(key)) throw new ArgumentException("Unknown trigger '" + key + "'. List triggers with warudo_asset_fields, warudo_plugin_fields or warudo_node_fields.");
             entity.InvokeTrigger(key);
             return new { entity = header, trigger = key, invoked = true };
         }

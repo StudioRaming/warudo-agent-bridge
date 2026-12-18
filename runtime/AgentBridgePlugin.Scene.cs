@@ -30,8 +30,7 @@ namespace StudioRaming.WarudoAgentBridge
                 string name = Required(p, "name");
                 if (!Context.SceneManager.HasScene(name)) throw new ArgumentException("Saved scene was not found: " + name);
                 string snapshot = SnapshotScene("before-open");
-                ForgetCharacterState();
-                await Context.SceneManager.OpenScene(name);
+                await OpenSceneOrExplain(() => Context.SceneManager.OpenScene(name), snapshot);
                 return new { name = Context.OpenedScene.Name, recoverySnapshot = snapshot, persisted = false };
             }
             if (op == "scene.restore")
@@ -45,8 +44,7 @@ namespace StudioRaming.WarudoAgentBridge
                 var snapshot = JsonConvert.DeserializeObject<SerializedScene>(File.ReadAllText(file), new JsonSerializerSettings { DateParseHandling = DateParseHandling.None });
                 if (snapshot == null) throw new InvalidOperationException("Snapshot is empty or invalid.");
                 string before = SnapshotScene("before-restore");
-                ForgetCharacterState();
-                await Context.Instance.OpenScene(snapshot);
+                await OpenSceneOrExplain(() => Context.Instance.OpenScene(snapshot), before);
                 return new { name = Context.OpenedScene.Name, recoverySnapshot = before, persisted = false };
             }
             if (op == "scene.save_as")
@@ -59,13 +57,31 @@ namespace StudioRaming.WarudoAgentBridge
                 if (exists)
                 {
                     string source = Context.PersistentDataManager.GetFullPath("Scenes/" + Context.SceneManager.GetSafeSceneName(name) + ".json");
-                    previousSavedCopy = Path.Combine(root, "snapshots", Guid.NewGuid().ToString("N") + ".saved-scene.json");
+                    // Named after the recovery snapshot so cleanup keeps them as one group. File.Copy keeps the old
+                    // scene's write time; under its own id the copy would rank as an old group and be deleted first.
+                    previousSavedCopy = Path.Combine(root, "snapshots", snapshot + ".saved-scene.json");
                     File.Copy(source, previousSavedCopy, false);
+                    File.SetLastWriteTimeUtc(previousSavedCopy, DateTime.UtcNow);
                 }
                 await Context.SceneManager.SaveScene(name, scene.Serialize(false), !exists);
                 return new { name, recoverySnapshot = snapshot, previousSavedCopy, persisted = true };
             }
             throw new ArgumentException("Unsupported scene operation: " + op);
+        }
+
+        // WARUDO destroys the open scene before it loads the next one, so a failed load can leave no scene
+        // or half of one. The error names the snapshot that brings the previous scene back.
+        static async UniTask OpenSceneOrExplain(Func<UniTask> open, string recoverySnapshot)
+        {
+            try
+            {
+                await open();
+            }
+            catch (Exception error)
+            {
+                throw new InvalidOperationException("SCENE_OPEN_FAILED: " + error.GetBaseException().Message +
+                    " The previous scene may already be closed; bring it back with warudo_scene_restore snapshotId=" + recoverySnapshot + ".");
+            }
         }
 
         string SnapshotScene(string reason)

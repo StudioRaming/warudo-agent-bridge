@@ -113,7 +113,8 @@ namespace StudioRaming.WarudoAgentBridge
                     orbitRotation = a;
                 }
                 if (p["orbitOffset"] != null) orbitOffset = Vector(p["orbitOffset"]);
-                if (float.IsNaN(fov) || float.IsInfinity(fov) || fov < 10 || fov > 120) throw new ArgumentException("Invalid fieldOfView.");
+                // WARUDO's own FOV slider spans 0.1..179, so a value camera.get read must come back (camera.zoom keeps 10..120).
+                if (float.IsNaN(fov) || float.IsInfinity(fov) || fov < 0.1f || fov > 179f) throw new ArgumentException("Invalid fieldOfView: WARUDO takes 0.1..179.");
 
                 // Validate mode, pose, FOV and all optional orbit values before changing any input.
                 c.SetDataInput("ControlMode", mode, true);

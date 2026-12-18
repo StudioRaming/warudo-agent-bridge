@@ -36,7 +36,7 @@ ChatGPTやClaudeのようなAIは、もともと**文字で会話することし
 
 **MCP**（Model Context Protocol）は、AIに**ツールを与える共通規格**です。USBを思い浮かべるとわかりやすいですね。規格が同じなので、どのAIアプリにも差し込んで使えます。
 
-**WARUDO Agent Bridge**はWARUDO用のMCPツール集です。インストールすると、AIが「カメラを移動する」「表情を変える」「ポーズを作る」「写真を撮る」といったツール66個を使えるようになります。
+**WARUDO Agent Bridge**はWARUDO用のMCPツール集です。インストールすると、AIが「カメラを移動する」「表情を変える」「ポーズを作る」「写真を撮る」といったツール91個を使えるようになります。
 
 ```
 私 (チャットでお願い)
@@ -141,7 +141,7 @@ AIに送ったメッセージとその結果です。写真は各リクエスト
 | 「シーンのリストを見せて、昨日使ってたシーンを開いてよ。」 | `warudo_scene_list` → `warudo_scene_open` |
 | 「ブループリントでこのノードの値を変えてよ。」 | `warudo_blueprint_get` → `warudo_node_patch` |
 
-全ツール66個は[docs/TOOLS.md](docs/TOOLS.md)にあります。
+全ツール91個は[docs/TOOLS.md](docs/TOOLS.md)にあります。
 
 **リクエストのコツ**
 
@@ -229,7 +229,7 @@ Open a new agent session and ask it to call warudo_status. Check anything odd wi
 - インストール結果に `claude-desktop` がなかったなら：アプリを1回実行した後、PowerShellで下を実行してください。
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desktop
 ```
 
 ### Claude Code
@@ -245,7 +245,7 @@ npx --yes @studioraming/warudo-agent-bridge@latest install --clients claude-desk
 - インストール結果に `codex` がなかったなら：
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest install --clients codex
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --clients codex
 ```
 
 ### ChatGPT
@@ -279,7 +279,7 @@ Cursor は `%USERPROFILE%\.cursor\mcp.json` に自動登録されます。他の
 - **大事なシーンは先に保存してください。** または「今の状態のスナップショットを作ってよ」とお願いしてください。ブリッジもシーンを開く、スナップショット復帰、アセット削除の前には復帰用スナップショットを自動で残して、保存されたシーンを上書きするときは前のファイルを残します。
 - **配信中は気を付けてください。** AIが変えたことはWARUDO画面にすぐに出ます。配信前にリハーサルで試してください。
 - **一度に1つのAIだけがWARUDOを変えられます。** 2番目のAIはシーンを巡って争う代わりに「使用中」という返答をもらいます。
-- **結果を盛りません。** 途中でWARUDOが落ちたら「未実行」または「要確認」と知らせて、結果が不確実な変更は自動的に再送信しません。
+- **結果を盛りません。** 途中でWARUDOが落ちたら「未実行」または「要確認」と知らせます。結果が不確実な変更は、値を設定するときのように繰り返しても結果が同じ場合だけ再送信し、アセット追加やキー入力のように2回起きうる変更は再送信しません。
 - **Unityスクリプト関数呼び出しはデフォルトでオフです。** 設定ファイルで許可したものだけが呼べます。
 
 ## よくある質問
@@ -314,18 +314,19 @@ Cursor は `%USERPROFILE%\.cursor\mcp.json` に自動登録されます。他の
 | --- | --- |
 | AIが「ブリッジが落ちている」「接続できない」と言う | WARUDOを起動して30秒待った後、もう一度お願いしてください。それでもダメなら、下の `doctor` を実行してみてください。 |
 | AIアプリにツールが見えない | AIアプリをトレイアイコンまで完全に終了してから再度起動して、**新しい会話**を開いてください。インストール結果にそのアプリ名がなかったなら[AIアプリに接続する](#aiアプリに接続する)のコマンドを実行してください。 |
-| `用語 'npx' は ... 認識されません` (または `'node'`) | Node.js をインストール直後なら、PowerShell ウィンドウを閉じて新しく開いた後、再度実行してください。 |
-| `runtime: warudo-not-found` | Steamライブラリが他の場所にある場合です。`Warudo.exe` があるフォルダを教えてください： `npx --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
+| `用語 'npx.cmd' は ... 認識されません` (または `'node'`) | Node.js をインストール直後なら、PowerShell ウィンドウを閉じて新しく開いた後、再度実行してください。 |
+| `このシステムではスクリプトの実行が無効になっているため、ファイル ... npx.ps1 を読み込むことができません` | PowerShell が既定の設定で `npx` をブロックしています。`npx` の代わりに `npx.cmd` と入力してください（このガイドのコマンドはすでにそうなっています）。 |
+| `runtime: warudo-not-found` | Steamライブラリが他の場所にある場合です。`Warudo.exe` があるフォルダを教えてください： `npx.cmd --yes @studioraming/warudo-agent-bridge@latest install --warudo "D:\SteamLibrary\steamapps\common\Warudo"` |
 | `runtime: NOT installed yet` | 古いバージョンのファイルが多いため、WARUDOの起動中は置き換えませんでした。WARUDOを閉じてインストールを再度実行してください。 |
 | Codex でキャプチャ中にタイムアウト | インストールを再度実行すると `tool_timeout_sec = 180` が入ります。 |
 
 状態を一度にチェックするには：
 
 ```powershell
-npx --yes @studioraming/warudo-agent-bridge@latest doctor
+npx.cmd --yes @studioraming/warudo-agent-bridge@latest doctor
 ```
 
-`FAIL` の行が原因です（`INFO` の行は参考情報なので問題ではありません）。解決しなければその結果を貼り付けて[イシュー](https://github.com/StudioRaming/warudo-agent-bridge/issues)として報告してください。
+`FAIL` の行が原因です（`INFO` の行は参考情報なので問題ではありません）。`doctor` はインストール済みの MCP サーバーを一瞬起動してツール一覧を AI アプリが受け付ける形式か確認し（`mcp self-test`）、インストール後に手でコピー・変更されたファイルがあれば `app matches receipt` で知らせます。解決しなければその結果を貼り付けて[イシュー](https://github.com/StudioRaming/warudo-agent-bridge/issues)として報告してください。
 
 ## 詳細情報（上級者向け）
 
@@ -360,7 +361,7 @@ AI クライアント ──stdio──> MCP サーバー (Node) ──ファイ
 
 - **ネットワークを使いません。** リクエストと返答はユーザーフォルダ内のファイルです。ポートを開きません。
 - **書き込みは一度に1つのエージェント。** WARUDO を変えるツールには短い書き込みロック(lease)が必要です。MCPサーバーが自動で取得して、2番目のエージェントはシーンを巡って争う代わりに「使用中」という返答をもらいます。
-- **結果を盛りません。** リクエストは実行前に受け取り表示をします。途中でWARUDOが落ちたりブリッジが再ロードされたら、`NOT_EXECUTED`(再送信しても安全) または `UNKNOWN`(状態を再度読んで確認)で返答します。読み取りと絶対値書き込みは再ロードを超えて1回自動で再試行します。
+- **結果を盛りません。** リクエストは実行前に受け取り表示をします。途中でWARUDOが落ちたりブリッジが再ロードされたら、`NOT_EXECUTED`(再送信しても安全)、または `UNKNOWN` か `INTERRUPTED`(実行された可能性があるので状態を再度読んで確認)で返答します。読み取りと絶対値書き込みは再ロードを超えて1回自動で再試行します。
 - **戻す道を残します。** シーンを開く、スナップショット復帰、アセット削除の前には復帰用スナップショットを保存して、保存されたシーンを上書きするときは前のファイルを残します。
 
 ### キャラクターポーズ
@@ -374,7 +375,7 @@ AI クライアント ──stdio──> MCP サーバー (Node) ──ファイ
 - `warudo_character_shot` はキャラクターの周りの軌道からキャラクターの写真を撮ります（キャラクターの向きを基準にした名前付きの視点、全身から顔までのフレーミング、最大6枚のコンタクトシート）。メインカメラのレンダリングをそのまま真似する一時カメラを使うので、ユーザーのカメラは動きません。視点ごとに、キャラクターが画面のどこにいるか、画面をどれだけ占めているか、ほかの物にどれだけ隠れているかを報告します。シーンに Character アセットがあるのに「キャラクターなし」になることはありません。エラーは、ロードされていないのか、無効なのか、レンダリングするものがないのかを伝えます。キャラクターの写真は `warudo_camera_capture` の代わりにこれで撮ります。
 - `warudo_render_pass` は動作中のレンダラーの平坦な診断パス（parts, albedo, texture, alpha, normals, depth, uv, lighting, overlap）を複数の視点から描いて、ラベル付きの画像1枚で返します。凡例にはマテリアルスロットごとに、レンダラーのパス、スロット、マテリアル、シェーダー、カットアウトモード、実際に使われているテクスチャ（MaterialPropertyBlock のプラグインによる色変更がマテリアルより優先されます）、タイリング、カメラフレームの範囲が入ります。WARUDO では何も変わりません。`passes x views` は最大12パネルで、`texture` には `textureProperty` が必要です。
 - `warudo_render_isolate` は選んだレンダラーの実際の見た目を見せます（`warudo_hierarchy_list` の `objectIds`、またはパスの一部の文字列 `include`）。`highlight` はフレームを残してほかを暗くし、`only` はそれだけをニュートラル、チェッカー、または透明の背景に表示します。パーツごとに画面上の範囲、見えている割合、平均 sRGB 色を返します。メインカメラを真似する一時カメラを使い、選んだレンダラーは数回の同期レンダリングのあいだ未使用のレイヤーに移され、同じ呼び出しの中で元に戻ります。
-- `warudo_character_pose_save` はポーズをUnity ヒューマノイド `.anim` で保存します。WARUDO アニメーションリストに入れたり、好きなフォルダ（例：Unity プロジェクト）に書き込みます。
+- `warudo_character_pose_save` はポーズをUnity ヒューマノイド `.anim` で保存します。WARUDO アニメーションリストに入れたり、ローカルドライブの好きなフォルダ（例：Unity プロジェクト）に書き込みます。
 - `warudo_character_pose_clear` は元の待機アニメーションに戻します。
 
 ### 仮想ポインター（フォーカス不要）
@@ -424,21 +425,29 @@ bool virtualInput = module?.inputOverride != null; // treat as focused: do not r
 
 AIクライアントなしでも同じ機能を使えます。
 
-```bash
-npx @studioraming/warudo-agent-bridge status
-npx @studioraming/warudo-agent-bridge call scene.get
-npx @studioraming/warudo-agent-bridge tools
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge status
+npx.cmd @studioraming/warudo-agent-bridge call scene.get
+npx.cmd @studioraming/warudo-agent-bridge tools
 ```
 
 インストール後は `%USERPROFILE%\.warudo-agent-bridge\bin\warudo-agent.cmd` が同じコマンドラインのショートカットです。
 
-### アンインストール
+WARUDOを変更する呼び出しには書き込みリースが必要です。先に取得し、終わったら解放してください。3つのコマンドすべてに自分で決めた同じowner名を付けると、2つのターミナルがリースを共有することはありません（`zoom.json` の中身は `{"fieldOfView": 30}`）。
 
 ```bash
-npx @studioraming/warudo-agent-bridge uninstall
+npx @studioraming/warudo-agent-bridge lease acquire 60 --owner my-task
+npx @studioraming/warudo-agent-bridge call camera.zoom --params-file zoom.json --owner my-task
+npx @studioraming/warudo-agent-bridge lease release --owner my-task
 ```
 
-WARUDO Playground からランタイムを外して（完全に取り外すにはWARUDO再起動）、クライアントのMCP項目をバックアップと一緒に削除します。`--purge` を付けたら `backups` フォルダだけ残して `%USERPROFILE%\.warudo-agent-bridge` も削除します。
+### アンインストール
+
+```powershell
+npx.cmd @studioraming/warudo-agent-bridge uninstall
+```
+
+WARUDO Playground からランタイムを外して（完全に取り外すにはWARUDO再起動）、クライアントのMCP項目をバックアップと一緒に削除します。`--purge` を付けたら `backups` フォルダだけ残して `%USERPROFILE%\.warudo-agent-bridge` も削除します。`install-receipt.json`、`app/package.json`、`runtime/state.json` のどれもないフォルダは削除しません。
 
 ### 開発
 

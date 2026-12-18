@@ -66,9 +66,9 @@ namespace StudioRaming.WarudoAgentBridge
                     {
                         policy.ResponsesHours = Positive(r, "responsesHours", policy.ResponsesHours);
                         policy.EvidenceDays = Positive(r, "evidenceDays", policy.EvidenceDays);
-                        policy.EvidenceMaxFiles = (int)Positive(r, "evidenceMaxFiles", policy.EvidenceMaxFiles);
+                        policy.EvidenceMaxFiles = Count(r, "evidenceMaxFiles", policy.EvidenceMaxFiles);
                         policy.SnapshotsDays = Positive(r, "snapshotsDays", policy.SnapshotsDays);
-                        policy.SnapshotsKeep = (int)Positive(r, "snapshotsKeep", policy.SnapshotsKeep);
+                        policy.SnapshotsKeep = Count(r, "snapshotsKeep", policy.SnapshotsKeep);
                         policy.PosePreviewHours = Positive(r, "posePreviewHours", policy.PosePreviewHours);
                         policy.CommandLogMaxMB = Positive(r, "commandLogMaxMB", policy.CommandLogMaxMB);
                     }
@@ -112,6 +112,15 @@ namespace StudioRaming.WarudoAgentBridge
             if (value == null) return fallback;
             if (double.IsNaN(value.Value) || value.Value <= 0) throw new FormatException("retention." + key + " must be a positive number.");
             return value.Value;
+        }
+
+        // A count below 1 would truncate to 0 (keep nothing: every evidence file or old snapshot goes), and a huge
+        // value overflows the int cast, so counts must be whole-number sized 1..1000000.
+        static int Count(JObject o, string key, int fallback)
+        {
+            double value = Positive(o, key, fallback);
+            if (value < 1 || value > 1000000) throw new FormatException("retention." + key + " must be a count from 1 to 1000000.");
+            return (int)value;
         }
     }
 }

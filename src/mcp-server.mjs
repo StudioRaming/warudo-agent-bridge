@@ -22,7 +22,8 @@ export const INSTRUCTIONS = [
   'Start with warudo_status. Read before you write: asset ids, field names, blueprint and node ids all come from list/get tools.',
   'Writes need a short lease; this server takes it automatically when no other agent holds it. Release it with warudo_lease_release when you are done.',
   'Live changes are not saved into the scene file until warudo_scene_save_as. Mutating tools return before/after values so you can restore them.',
-  'An UNKNOWN error means the request may have run: read the state back instead of retrying. NOT_EXECUTED means it never ran and is safe to retry.',
+  'Plugin settings (warudo_plugin_patch) are the exception: they are saved to disk immediately and are NOT restored by scene snapshots or warudo_scene_restore, so when done patch them back with the `restore` value of the reply (it is a valid warudo_plugin_patch input).',
+  'An UNKNOWN or INTERRUPTED error means the request may have run: read the state back instead of retrying. NOT_EXECUTED means it never ran and is safe to retry.',
   'To photograph a character use warudo_character_shot: it orbits around the character and never uses the free camera. A Character asset in the asset list means there is a character; if it is not visible the tool says why.',
   'To see which texture, slot or alpha cut a renderer uses, or where its parts are, use warudo_render_pass (flat diagnostic passes); to judge the real color of a part, use warudo_render_isolate.',
   'To pose a character from a reference image: warudo_character_pose_get, then warudo_character_pose_set with muscles, capture with warudo_camera_capture, compare, adjust; save with warudo_character_pose_save.',
@@ -37,14 +38,38 @@ const evidencePath = (name, data) => (isCapture(name) ? data && data.path : data
 const captureArgs = (args) => Object.fromEntries(CAPTURE_KEYS.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const IDEMPOTENT_KINDS = new Set(['read', 'set', 'lease']);
+const CLOSE_RELEASE_MS = 3_000;
 // 2026-07-28 list results must carry ttlMs (int >= 0) and cacheScope ("public" | "private"); Claude Code rejects them otherwise.
 // Values equal the SDK defaults: no caching, private scope. The tool list is fixed per process (listChanged: false).
 const LIST_CACHE_FIELDS = { ttlMs: 0, cacheScope: 'private' };
 
-function errorPayload(error) {
-  if (error instanceof BridgeUnknownError) return { code: 'UNKNOWN', message: error.message, retrySafe: false, details: error.details };
+// MCP servers must validate tool inputs. The runtime checks the values it reads, but an argument it does not read
+// went unnoticed: warudo_asset_transform with "pos" instead of "position" moved nothing and still answered with
+// before/after, which looks like success. Every schema is additionalProperties:false, so unknown and missing
+// required arguments are refused here, before the runtime sees the call.
+function argumentProblem(tool, args) {
+  const { properties = {}, required = [] } = tool.inputSchema;
+  const unknown = Object.keys(args).filter((key) => !Object.hasOwn(properties, key));
+  if (unknown.length) return `Unknown argument ${unknown.join(', ')} for ${tool.name}. Allowed: ${Object.keys(properties).join(', ') || 'none'}.`;
+  const missing = required.filter((key) => args[key] === undefined);
+  if (missing.length) return `Missing required argument ${missing.join(', ')} for ${tool.name}.`;
+  return null;
+}
+
+// warudo_plugin_patch writes runtime/snapshots/<requestId>.plugin.json (32 hex, no dashes) before it changes anything.
+// After an unknown outcome the caller needs that exact file, because a later attempt records the already-changed value as before.
+function restoreRecord(tool, error) {
+  const details = error.details || {};
+  const requestId = details.requestId || (details.response && details.response.requestId);
+  const lost = error instanceof BridgeUnknownError || error.code === 'INTERRUPTED';
+  if (!tool || tool.operation !== 'plugin.patch' || !lost || typeof requestId !== 'string') return {};
+  return { restoreRecord: `runtime/snapshots/${requestId.replace(/-/g, '')}.plugin.json` };
+}
+
+function errorPayload(error, tool) {
+  if (error instanceof BridgeUnknownError) return { code: 'UNKNOWN', message: error.message, retrySafe: false, details: error.details, ...restoreRecord(tool, error) };
   if (error instanceof BridgeError) {
-    return { code: error.code, message: error.message, retrySafe: error.code === 'NOT_EXECUTED' || error.code === 'BRIDGE_UNAVAILABLE', ...(error.details && !error.details.response ? { details: error.details } : {}) };
+    return { code: error.code, message: error.message, retrySafe: error.code === 'NOT_EXECUTED' || error.code === 'BRIDGE_UNAVAILABLE', ...(error.details && !error.details.response ? { details: error.details } : {}), ...restoreRecord(tool, error) };
   }
   return { code: 'INTERNAL', message: error && error.message ? error.message : String(error), retrySafe: false };
 }
@@ -56,13 +81,28 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
   const images = new ImageStore();
   // The numbered legend of the latest warudo_ui_capture, for warudo_ui_click mark=N.
   let uiLegend = null;
+  // The lease belongs to this process's owner id, which a restarted server never reuses, so a lease left
+  // behind blocks the next server or agent until it expires (up to 600 s). close() gives it back.
+  let leaseTaken = false;
 
   // idempotent: reads and absolute-value writes may be retried once if a reload interrupts them.
   async function operation(name, args, idempotent = false) {
     const response = await request(name, args, { ...transportOptions, idempotent });
     const failed = responseError(response);
     if (failed) throw failed;
+    if (name === 'lease.acquire') leaseTaken = true;
+    else if (name === 'lease.release') leaseTaken = false;
     return response.data;
+  }
+
+  // Best effort and bounded: a closed WARUDO must not keep the client waiting on shutdown.
+  async function close() {
+    if (!leaseTaken) return;
+    // retry: false, so a busy WARUDO does not get a second copy that outlives the race below.
+    const release = request('lease.release', {}, { ...transportOptions, timeoutMs: 1_000, reconnectMs: 500, retry: false }).catch(() => {});
+    let timer;
+    await Promise.race([release, new Promise((resolve) => { timer = setTimeout(resolve, CLOSE_RELEASE_MS); })]);
+    clearTimeout(timer);
   }
 
   // The runtime checks the lease before it runs anything, so a LEASE_REQUIRED
@@ -156,6 +196,8 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
 
   async function callTool(name, args, modern) {
     const tool = TOOL_BY_NAME.get(name);
+    const problem = argumentProblem(tool, args);
+    if (problem) return { isError: true, content: [textContent({ code: 'INVALID_ARGUMENT', message: problem, retrySafe: true })] };
     let data;
     try {
       // space="image" first: x/y, path, points and region become window pixels, then the argument checks run on those.
@@ -171,7 +213,7 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
       registerImage(name, data);
       if (name === 'warudo_ui_capture') uiLegend = legendFrom(data) ?? uiLegend;
     } catch (error) {
-      return { isError: true, content: [textContent(errorPayload(error))] };
+      return { isError: true, content: [textContent(errorPayload(error, tool))] };
     }
     const content = [textContent(data)];
     const capturePath = evidencePath(name, data);
@@ -242,7 +284,7 @@ export function createServer({ home, owner = defaultOwner('mcp'), timeoutMs, aut
     }
   }
 
-  return { handle, listTools };
+  return { handle, listTools, close };
 }
 
 function rpcError(id, code, message, data) {
@@ -285,6 +327,7 @@ export function runStdioServer(options = {}) {
   });
   lines.on('close', async () => {
     await Promise.allSettled([...pending]);
+    await server.close();
     if (!options.keepAlive) process.exit(0);
   });
   return server;

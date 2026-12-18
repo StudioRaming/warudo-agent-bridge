@@ -41,7 +41,7 @@ namespace StudioRaming.WarudoAgentBridge
             "scene.list", "scene.get", "scene.snapshot", "scene.snapshots",
             "asset.types", "asset.fields", "asset.list", "asset.get", "resource.list", "plugin.list", "plugin.fields",
             "camera.get", "camera.capture", "screen.capture", "analysis.capture", "character.shot", "render.pass", "render.isolate",
-            "hierarchy.list", "object.get", "component.get", "render.globals",
+            "hierarchy.list", "object.get", "object.magica", "component.get", "render.globals",
             "character.expressions", "character.blendshapes", "character.pose.get", "character.pose.save", "character.ik.get",
             "graph.list", "graph.get", "node.fields", "node.types",
             "maintenance.cleanup", "pointer.state", "ui.list", "ui.at", "ui.capture", "screen.diff", "screen.probe", "screen.sequence",
@@ -99,6 +99,7 @@ namespace StudioRaming.WarudoAgentBridge
             }
             PointerTick();
             LanguageTick();
+            if (!busy) ApplyOrphanPoseDrops();
             if (busy || now < nextRequest) return;
             nextRequest = now + .05f;
             string path;
@@ -234,21 +235,70 @@ namespace StudioRaming.WarudoAgentBridge
             }
             finally
             {
+                // Each step has its own guard so one failure never skips the next, and busy is always released.
+                bool keepClaimed = false;
                 try
                 {
                     Guid safe;
                     if (response != null && Guid.TryParseExact(id, "N", out safe))
                     {
-                        AtomicWrite(Path.Combine(root, "responses", id + ".json"), response.ToString(Formatting.None));
-                        File.AppendAllText(Path.Combine(root, "commands.jsonl"), JsonConvert.SerializeObject(new
-                        { requestId = id, sessionId = session, operation, owner, ok = (bool)response["ok"], utc = DateTime.UtcNow.ToString("o") }) + "\n");
+                        try { AtomicWrite(Path.Combine(root, "responses", id + ".json"), response.ToString(Formatting.None)); }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        {
+                            keepClaimed = true;
+                            Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: " + e.Message);
+                        }
+                        try
+                        {
+                            AppendCommandLog(JsonConvert.SerializeObject(new
+                            { requestId = id, sessionId = session, operation, owner, ok = (bool)response["ok"], utc = DateTime.UtcNow.ToString("o") }) + "\n");
+                        }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        { Debug.LogWarning("[WARUDO Agent Bridge] Command log append failed: " + e.Message); }
                     }
-                    File.Delete(claimed);
+                    // Without a written response, keep .claimed so RecoverInterruptedRequests can answer INTERRUPTED after a restart.
+                    if (!keepClaimed)
+                    {
+                        try { File.Delete(claimed); }
+                        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                        { Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: could not delete " + claimed + ": " + e.Message); }
+                    }
                 }
-                catch (IOException e) { Debug.LogWarning("[WARUDO Agent Bridge] Result persistence failed: " + e.Message); }
-                activeRequest = null;
-                busy = false;
+                finally
+                {
+                    activeRequest = null;
+                    busy = false;
+                }
             }
+        }
+
+        // Maintenance only flags a rotation (it runs on a thread pool); the main thread rotates right before its next
+        // append, so no line written in between is lost to a copy-then-truncate race.
+        void AppendCommandLog(string line)
+        {
+            string log = Path.Combine(root, "commands.jsonl");
+            if (commandLogRotationNeeded)
+            {
+                try
+                {
+                    // Move to a staging name first: if that fails (a tailer holds the file) the old commands.1.jsonl is untouched.
+                    // A staging file left by an earlier failed rotation is finished instead of re-moving the log over it.
+                    string rotated = Path.Combine(root, "commands.1.jsonl");
+                    string staging = Path.Combine(root, "commands.rotating");
+                    // The flag can be stale: Maintenance measured the log, this method rotated it on an earlier flag, then
+                    // Maintenance set the flag again. Rotating that short log would overwrite the full history in commands.1.jsonl.
+                    if (!File.Exists(staging) && File.Exists(log) && new FileInfo(log).Length > retention.CommandLogMaxMB * 1024 * 1024) File.Move(log, staging);
+                    if (File.Exists(staging))
+                    {
+                        if (File.Exists(rotated)) File.Delete(rotated);
+                        File.Move(staging, rotated);
+                    }
+                    commandLogRotationNeeded = false;
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                { Debug.LogWarning("[WARUDO Agent Bridge] Command log rotation failed, will retry: " + e.Message); }
+            }
+            File.AppendAllText(log, line, Utf8);
         }
 
         async UniTask<object> Dispatch(string op, JObject p, string owner)
@@ -277,7 +327,12 @@ namespace StudioRaming.WarudoAgentBridge
                 {
                     long after = (long?)p["after"] ?? 0;
                     int limit = Mathf.Clamp((int?)p["limit"] ?? 50, 1, 500);
-                    lock (logLock) return new { cursor = logSequence, entries = logs.Where(l => (long)l["sequence"] > after).Take(limit).ToArray() };
+                    lock (logLock)
+                    {
+                        var entries = logs.Where(l => (long)l["sequence"] > after).Take(limit).ToArray();
+                        // When limit cut the list short, continue from the last entry returned, not the newest one.
+                        return new { cursor = entries.Length == limit ? (long)entries[entries.Length - 1]["sequence"] : logSequence, entries };
+                    }
                 }
                 case "scene.list":
                 case "scene.get":
@@ -353,6 +408,7 @@ namespace StudioRaming.WarudoAgentBridge
                     return CharacterShot(p);
                 case "hierarchy.list":
                 case "object.get":
+                case "object.magica":
                 case "object.transform":
                 case "object.active":
                 case "component.get":
@@ -382,7 +438,7 @@ namespace StudioRaming.WarudoAgentBridge
                 case "screen.sequence":
                     return await ScreenSequence(p);
                 case "maintenance.cleanup":
-                    return RunMaintenance((bool?)p["dryRun"] ?? true);
+                    return await RunMaintenance((bool?)p["dryRun"] ?? true);
                 default:
                     throw new InvalidOperationException("UNKNOWN_OPERATION: " + op + ". Update the MCP server or the Playground runtime so both are the same version.");
             }
@@ -397,18 +453,35 @@ namespace StudioRaming.WarudoAgentBridge
             return true;
         }
 
-        static readonly Regex SecretValue = new Regex(@"(?i)\b(token|password|passwd|secret|authorization|cookie|credential|api[_-]?key)(\s*[:=]\s*)(""[^""]*""|'[^']*'|\S+)", RegexOptions.Compiled);
+        // The key may end a longer name (access_token, accessToken, client_secret) and may be quoted ("token": "...").
+        // Redacting a harmless value that happens to end in such a name is the cheaper mistake.
+        // A quoted value runs to its closing quote past backslash escapes, so "a\"b" is hidden whole, not cut at \".
+        // JSON logged inside a JSON string escapes its quotes ({"body":"{\"password\":\"a b\"}"}): the key may close
+        // with \" and the value runs from \" to the \" that closes it. An escape of the inner string is doubled there
+        // (\\\" is a quote in the value, \\\\ a backslash), so the value ends only at a \" that no \\ pair precedes.
+        static readonly Regex SecretValue = new Regex(@"(?i)(token|password|passwd|secret|credential|api[_-]?key)(\\?[""']?\s*[:=]\s*)(\\""(?:\\\\(?:\\[\\""]|[^\\""])|\\[^\\""]|[^\\""])*\\""|""(?:[^""\\]|\\.)*""|'(?:[^'\\]|\\.)*'|\S+)", RegexOptions.Compiled);
+        // Authorization and cookie values hold several words or pairs (Bearer x, a=1; b=2), so the rest of the line goes.
+        // Inside logged JSON the key closes with \" and the value is the \"...\" after it (same escapes as SecretValue).
+        static readonly Regex HeaderValue = new Regex(@"(?i)(?<![a-z0-9])(authorization|cookie)(\\?[""']?\s*[:=]\s*)(\\""(?:\\\\(?:\\[\\""]|[^\\""])|\\[^\\""]|[^\\""])*\\""|[^\r\n]*)", RegexOptions.Compiled);
         static readonly Regex BearerValue = new Regex(@"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+", RegexOptions.Compiled);
 
         static string Redact(string message)
         {
-            return BearerValue.Replace(SecretValue.Replace(message ?? "", "$1$2REDACTED"), "Bearer REDACTED");
+            // ReceiveLog keeps at most 4096 characters, so only the first 8192 are scanned: a plugin that logs a megabyte
+            // costs the same as one that logs a line. Every character that survives was scanned.
+            const int scanLimit = 8192;
+            message = message ?? "";
+            if (message.Length > scanLimit) message = message.Substring(0, scanLimit);
+            // Bearer first: replacing "Authorization: Bearer" by key alone would hide the word Bearer and keep the token.
+            string text = BearerValue.Replace(message, "Bearer REDACTED");
+            text = HeaderValue.Replace(text, "$1$2REDACTED");
+            return SecretValue.Replace(text, "$1$2REDACTED");
         }
 
         void ReceiveLog(string message, string trace, LogType kind)
         {
             message = Redact(message);
-            if (message.Length > 4096) message = message.Substring(0, 4096);
+            message = Clip(message, 4096);
             lock (logLock)
             {
                 logs.Enqueue(JObject.FromObject(new { sequence = ++logSequence, utc = DateTime.UtcNow.ToString("o"), level = kind.ToString(), message }));
@@ -436,12 +509,24 @@ namespace StudioRaming.WarudoAgentBridge
             return ParseJson(text) as JObject ?? throw new FormatException("Expected a JSON object.");
         }
 
+        // UTF-8 without a BOM that writes U+FFFD for a lone UTF-16 surrogate (a request can carry one as an escape).
+        // File.WriteAllText's default throws EncoderFallbackException there, an ArgumentException that skipped the
+        // IOException handlers, so the response, the heartbeat or a snapshot was never written.
+        static readonly System.Text.UTF8Encoding Utf8 = new System.Text.UTF8Encoding(false, false);
+
+        // Shortens text without cutting a surrogate pair (emoji, rare CJK) in half.
+        static string Clip(string text, int max)
+        {
+            if (text == null || text.Length <= max) return text;
+            return text.Substring(0, char.IsHighSurrogate(text[max - 1]) ? max - 1 : max);
+        }
+
         static void AtomicWrite(string path, string value)
         {
             string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temporary, value);
             try
             {
+                File.WriteAllText(temporary, value, Utf8);
                 if (File.Exists(path)) File.Replace(temporary, path, null); else File.Move(temporary, path);
             }
             finally

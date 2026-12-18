@@ -22,6 +22,7 @@ namespace StudioRaming.WarudoAgentBridge
         struct HeldWeight
         {
             public SkinnedMeshRenderer Renderer;
+            public string Mesh, Shape; // to find the renderer again after a model reload
             public int Index;
             public float Weight;
         }
@@ -43,6 +44,7 @@ namespace StudioRaming.WarudoAgentBridge
 
         sealed class BlendShapeOverrides : IBlendShapeEntryProvider
         {
+            public CharacterAsset Owner; // the instance this provider is registered on
             public readonly Dictionary<string, BlendShapeOverride> Entries = new Dictionary<string, BlendShapeOverride>(StringComparer.Ordinal);
             public IEnumerable<IBlendShapeEntry> ProvideBlendShapeEntries() { return Entries.Values.Cast<IBlendShapeEntry>().ToList(); }
         }
@@ -67,22 +69,52 @@ namespace StudioRaming.WarudoAgentBridge
             return character;
         }
 
+        // Runs from OnSceneUnloaded and OnDestroy: one hold that fails must not stop the others, nor the
+        // lease and state writes that follow in OnDestroy.
         void ReleaseCharacterOverrides()
         {
-            foreach (var pair in blendShapeOverrides)
+            foreach (var held in blendShapeOverrides.Values)
             {
-                var character = Context.OpenedScene == null ? null : Context.OpenedScene.GetAsset(pair.Key) as CharacterAsset;
-                if (character != null) character.RemoveOverrideBlendShapeEntryProvider(pair.Value);
-                PutBack(pair.Value.Entries.Values);
+                try
+                {
+                    held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
+                    PutBack(held.Owner, held.Entries.Values);
+                }
+                catch (Exception e) { Debug.LogWarning("[WARUDO Agent Bridge] Could not release a blendshape hold: " + e.Message); }
             }
             blendShapeOverrides.Clear();
         }
 
-        static void PutBack(IEnumerable<BlendShapeOverride> entries)
+        // The overrides held for this character instance. A reopened scene can bring a new instance
+        // with the same id; a hold still left on the old one (OnSceneUnloaded normally releases it)
+        // is dropped here, since it no longer reaches any model.
+        BlendShapeOverrides HeldOverrides(CharacterAsset c)
+        {
+            BlendShapeOverrides held;
+            if (!blendShapeOverrides.TryGetValue(c.Id, out held)) return null;
+            if (ReferenceEquals(held.Owner, c)) return held;
+            held.Owner.RemoveOverrideBlendShapeEntryProvider(held);
+            PutBack(held.Owner, held.Entries.Values);
+            blendShapeOverrides.Remove(c.Id);
+            return null;
+        }
+
+        // A renderer that a model reload destroyed is looked up again on the owner's new model, so a
+        // shape whose hold ends there does not stay at the held weight.
+        static void PutBack(CharacterAsset owner, IEnumerable<BlendShapeOverride> entries)
         {
             foreach (BlendShapeOverride entry in entries)
                 foreach (HeldWeight held in entry.Before ?? new List<HeldWeight>())
-                    if (held.Renderer != null) held.Renderer.SetBlendShapeWeight(held.Index, held.Weight);
+                {
+                    SkinnedMeshRenderer renderer = held.Renderer;
+                    int index = held.Index;
+                    if (renderer == null)
+                    {
+                        renderer = MeshRendererOf(owner, held.Mesh);
+                        index = renderer == null ? -1 : renderer.sharedMesh.GetBlendShapeIndex(held.Shape);
+                    }
+                    if (index >= 0) renderer.SetBlendShapeWeight(index, held.Weight);
+                }
         }
 
         // The weights a new hold must restore later. A renderer another hold already covers keeps
@@ -100,12 +132,19 @@ namespace StudioRaming.WarudoAgentBridge
                 foreach (BlendShapeOverride other in existing)
                     foreach (HeldWeight held in other.Before ?? new List<HeldWeight>())
                         if (held.Renderer == renderer && held.Index == index) weight = held.Weight;
-                weights.Add(new HeldWeight { Renderer = renderer, Index = index, Weight = weight });
+                weights.Add(new HeldWeight { Renderer = renderer, Mesh = pair.Key, Shape = shape, Index = index, Weight = weight });
             }
             return weights;
         }
 
-        // Called before a scene change: the characters these refer to are about to be destroyed.
+        // WARUDO calls this on every scene change, from the bridge or from its own menu, once the old
+        // scene's assets are destroyed: holds on those characters no longer reach any model.
+        public override void OnSceneUnloaded(Scene scene)
+        {
+            base.OnSceneUnloaded(scene);
+            ForgetCharacterState();
+        }
+
         // Pose state is keyed by character id and kept, so returning to a scene can still clear its pose.
         void ForgetCharacterState()
         {
@@ -115,11 +154,48 @@ namespace StudioRaming.WarudoAgentBridge
         AnimationClip ResolveAnimation(string uri)
         {
             if (string.IsNullOrWhiteSpace(uri)) throw new ArgumentException("animation URI is empty.");
-            if (!uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal) && !ResourceUris("CharacterAnimation").Contains(uri))
-                throw new ArgumentException("Animation must be a URI from warudo_resource_list type=CharacterAnimation.");
+            // A listed URI is WARUDO's own. A data URI WARUDO has not listed yet (a clip saved a moment ago) must
+            // name an existing file inside the CharacterAnimations folder, never a path that climbs out of it.
+            bool data = uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal);
+            if (!(data && DataAnimationFile(uri) != null) && !ResourceUris("CharacterAnimation").Contains(uri))
+                throw new ArgumentException(data
+                    ? "No such clip in WARUDO's CharacterAnimations folder: " + uri.Substring(AnimationUriPrefix.Length)
+                    : "Animation must be a URI from warudo_resource_list type=CharacterAnimation.");
             AnimationClip clip = Context.ResourceManager.ResolveResourceUri<AnimationClip>(uri);
             if (clip == null) throw new InvalidOperationException("ANIMATION_NOT_LOADED: WARUDO could not load " + uri);
             return clip;
+        }
+
+        // The file a character-animation://data/ URI names, or null unless it is an existing file inside
+        // WARUDO's CharacterAnimations folder. The escaped spelling is checked too, so %2e%2e cannot climb out
+        // whichever form WARUDO's resolver reads.
+        string DataAnimationFile(string uri)
+        {
+            if (!uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal)) return null;
+            string relative = uri.Substring(AnimationUriPrefix.Length);
+            string folder = Context.PersistentDataManager.GetFullPath("CharacterAnimations");
+            string file = ContainedFile(folder, relative), decoded = ContainedFile(folder, Uri.UnescapeDataString(relative));
+            if (file == null || decoded == null) return null;
+            if (File.Exists(file)) return file;
+            return File.Exists(decoded) ? decoded : null;
+        }
+
+        // folder + relative as a full path, or null when relative could leave the folder: "..", a drive letter
+        // or stream name (":"), a backslash, a rooted path or "//" (a UNC path once joined).
+        static string ContainedFile(string folder, string relative)
+        {
+            if (string.IsNullOrEmpty(relative) || relative.Contains("..") || relative.Contains(":") || relative.Contains("\\")
+                || relative.Contains("//") || relative.StartsWith("/") || relative.IndexOf('\0') >= 0) return null;
+            try
+            {
+                string root = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                string full = Path.GetFullPath(Path.Combine(root, relative));
+                return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full : null;
+            }
+            catch (Exception)
+            {
+                return null; // characters a path cannot hold
+            }
         }
 
         // Whether an idle URI that WARUDO itself stored can still be played. A data clip is checked
@@ -128,11 +204,7 @@ namespace StudioRaming.WarudoAgentBridge
         {
             try
             {
-                if (uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal))
-                {
-                    string relative = uri.Substring(AnimationUriPrefix.Length);
-                    return relative.Length > 0 && !relative.Contains("..") && File.Exists(Context.PersistentDataManager.GetFullPath("CharacterAnimations/" + relative));
-                }
+                if (uri.StartsWith(AnimationUriPrefix, StringComparison.Ordinal)) return DataAnimationFile(uri) != null;
                 return Context.ResourceManager.ResolveResourceUri<AnimationClip>(uri) != null;
             }
             catch (Exception)
@@ -163,7 +235,7 @@ namespace StudioRaming.WarudoAgentBridge
                     else
                     {
                         if (!c.HasExpression(name))
-                            throw new ArgumentException("Unknown expression '" + name + "'. Expressions: " + string.Join(", ", c.Expressions.Select(e => e.Name)));
+                            throw new ArgumentException("Unknown expression '" + name + "'. Expressions: " + string.Join(", ", (c.Expressions ?? new CharacterAsset.ExpressionData[0]).Select(e => e.Name)));
                         if (action == "enter") c.EnterExpression(name, transient);
                         else if (action == "exit") c.ExitExpression(name);
                         else throw new ArgumentException("action must be enter, exit or exitAll.");
@@ -215,8 +287,7 @@ namespace StudioRaming.WarudoAgentBridge
             string query = ((string)p["query"] ?? "").Trim();
             int offset = Math.Max(0, (int?)p["offset"] ?? 0);
             int limit = Mathf.Clamp((int?)p["limit"] ?? 200, 1, 500);
-            BlendShapeOverrides held;
-            blendShapeOverrides.TryGetValue(c.Id, out held);
+            BlendShapeOverrides held = HeldOverrides(c);
             var renderers = new Dictionary<string, SkinnedMeshRenderer>();
             var rows = (c.BlendShapes ?? new Dictionary<string, List<string>>())
                 .Where(m => string.IsNullOrEmpty(mesh) || m.Key == mesh)
@@ -277,10 +348,10 @@ namespace StudioRaming.WarudoAgentBridge
                 if (float.IsNaN(value) || value < 0 || value > 1) throw new ArgumentException(property.Name + " must be within 0..1.");
                 prepared.Add(new BlendShapeOverride { Mesh = mesh, Shape = property.Name, Value = value });
             }
-            BlendShapeOverrides held;
-            if (!blendShapeOverrides.TryGetValue(c.Id, out held))
+            BlendShapeOverrides held = HeldOverrides(c);
+            if (held == null)
             {
-                held = new BlendShapeOverrides();
+                held = new BlendShapeOverrides { Owner = c };
                 blendShapeOverrides[c.Id] = held;
                 c.AddOverrideBlendShapeEntryProvider(held);
             }
@@ -296,7 +367,7 @@ namespace StudioRaming.WarudoAgentBridge
                 c.RemoveOverrideBlendShapeEntryProvider(held);
                 blendShapeOverrides.Remove(c.Id);
             }
-            PutBack(removed.Where(entry => !held.Entries.ContainsKey(entry.Key)));
+            PutBack(c, removed.Where(entry => !held.Entries.ContainsKey(entry.Key)));
             return new { character = c.Name, overrides = held.Entries.Values.Select(e => new { mesh = e.Mesh ?? "*", name = e.Shape, value = e.Value }).ToArray(), persisted = false };
         }
 
@@ -346,45 +417,64 @@ namespace StudioRaming.WarudoAgentBridge
             object before = DescribeIk(c, chain);
             string createdAnchor = null;
 
-            if (p["targetPosition"] != null)
-            {
-                if (p["targetAssetId"] != null) throw new ArgumentException("Pass targetPosition or targetAssetId, not both.");
-                GameObjectAsset anchor = await IkAnchor(c, chain);
-                Vector3 position = Vector(p["targetPosition"]);
-                Quaternion rotation = p["targetRotation"] != null ? Quaternion.Euler(Vector(p["targetRotation"])) :
-                    (anchor.GameObject != null ? anchor.GameObject.transform.rotation : Quaternion.identity);
-                anchor.Transform.Position = position;
-                anchor.Transform.RotationQuaternion = rotation;
-                if (anchor.GameObject != null) anchor.Transform.ApplyAsLocalTransform(anchor.GameObject.transform);
-                anchor.BroadcastDataInput("Transform");
-                fields[prefix + "IkTarget"] = anchor.Id.ToString();
-                createdAnchor = anchor.Id.ToString();
-            }
-            else if (p["targetAssetId"] != null) fields[prefix + "IkTarget"] = p["targetAssetId"];
+            // Everything is validated before the anchor is created or moved, so a rejected call leaves the scene as it was.
+            bool anchorTarget = p["targetPosition"] != null;
+            if (anchorTarget && p["targetAssetId"] != null) throw new ArgumentException("Pass targetPosition or targetAssetId, not both.");
+            Vector3 position = anchorTarget ? Vector(p["targetPosition"]) : Vector3.zero;
+            Vector3? euler = anchorTarget && p["targetRotation"] != null ? Vector(p["targetRotation"]) : (Vector3?)null;
+            if (!anchorTarget && p["targetAssetId"] != null) fields[prefix + "IkTarget"] = p["targetAssetId"];
+            // A new target turns the chain on unless enabled says otherwise; clearing the target ("") does not.
+            bool settingTarget = anchorTarget || (p["targetAssetId"] != null && !string.IsNullOrEmpty((string)p["targetAssetId"]));
             if (p["enabled"] != null) fields[prefix + "Enabled"] = p["enabled"];
-            else if (fields.Count > 0) fields[prefix + "Enabled"] = true;
+            else if (settingTarget) fields[prefix + "Enabled"] = true;
             if (p["positionWeight"] != null) fields[prefix + "PositionWeight"] = p["positionWeight"];
             if (p["rotationWeight"] != null) fields[prefix + "RotationWeight"] = p["rotationWeight"];
             if (limb && p["bendGoalAssetId"] != null) fields[prefix + "BendGoalTarget"] = p["bendGoalAssetId"];
             if (limb && p["bendGoalWeight"] != null) fields[prefix + "BendGoalWeight"] = p["bendGoalWeight"];
             if (!limb && (p["bendGoalAssetId"] != null || p["bendGoalWeight"] != null)) throw new ArgumentException("Spine IK has no bend goal.");
-            if (fields.Count == 0) throw new ArgumentException("Nothing to change: pass enabled, a target, or weights.");
+            if (fields.Count == 0 && !anchorTarget) throw new ArgumentException("Nothing to change: pass enabled, a target, or weights.");
             foreach (var weight in new[] { "PositionWeight", "RotationWeight", "BendGoalWeight" })
             {
                 JToken value = fields[prefix + weight];
                 if (value != null && (value.Type != JTokenType.Float && value.Type != JTokenType.Integer || value.Value<float>() < 0 || value.Value<float>() > 1))
                     throw new ArgumentException(weight + " must be a number 0..1.");
             }
-            EntityPatch(c, fields, null);
+            if (anchorTarget)
+            {
+                bool created = FindIkAnchor(c, chain) == null;
+                GameObjectAsset anchor = await IkAnchor(c, chain);
+                fields[prefix + "IkTarget"] = anchor.Id.ToString();
+                createdAnchor = anchor.Id.ToString();
+                // Patch first (it validates the remaining values, such as a bend goal id), then move the anchor.
+                try { EntityPatch(c, fields, null); }
+                catch (Exception)
+                {
+                    if (created) Context.OpenedScene.RemoveAsset(anchor.Id);
+                    throw;
+                }
+                Quaternion rotation = euler.HasValue ? Quaternion.Euler(euler.Value) :
+                    (anchor.GameObject != null ? anchor.GameObject.transform.rotation : Quaternion.identity);
+                anchor.Transform.Position = position;
+                anchor.Transform.RotationQuaternion = rotation;
+                if (anchor.GameObject != null) anchor.Transform.ApplyAsLocalTransform(anchor.GameObject.transform);
+                anchor.BroadcastDataInput("Transform");
+            }
+            else EntityPatch(c, fields, null);
             await UniTask.Yield();
             return new { character = c.Name, before, after = DescribeIk(c, chain), anchorAssetId = createdAnchor, persisted = false };
         }
 
         // One reusable anchor per character and chain, so repeated calls move it instead of piling up assets.
+        static GameObjectAsset FindIkAnchor(CharacterAsset c, string chain)
+        {
+            string name = "Agent IK " + chain + " (" + c.Name + ")";
+            return Context.OpenedScene.GetAssets().Values.OfType<GameObjectAsset>().FirstOrDefault(a => a.Name == name && a.GetType().Name == "AnchorAsset");
+        }
+
         async UniTask<GameObjectAsset> IkAnchor(CharacterAsset c, string chain)
         {
             string name = "Agent IK " + chain + " (" + c.Name + ")";
-            var existing = Context.OpenedScene.GetAssets().Values.OfType<GameObjectAsset>().FirstOrDefault(a => a.Name == name && a.GetType().Name == "AnchorAsset");
+            var existing = FindIkAnchor(c, chain);
             if (existing != null) return existing;
             var anchorType = Context.AssetTypeRegistry.GetRegisteredTypes().Values.FirstOrDefault(meta => meta != null && meta.Type != null && meta.Type.Name == "AnchorAsset");
             if (anchorType == null) throw new InvalidOperationException("WARUDO has no Anchor asset type to use as an IK target.");
